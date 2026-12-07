@@ -1117,6 +1117,7 @@ final class VehicleBleClient {
     ) {
         try {
             encryption.establishPairing(identity.authParameter);
+            receiveBuffer.reset();
             highestReceived = -1;
         } catch (Exception exception) {
             chain.completeExceptionally(exception);
@@ -1131,6 +1132,7 @@ final class VehicleBleClient {
                 60000,
                 false
         );
+        request.ignoreMacMismatch = true;
         request.interim = frame -> {
             if (frame[6] == 0) {
                 listener.onStatus("请在车辆按键上确认配对，最多等待 60 秒…");
@@ -1147,6 +1149,7 @@ final class VehicleBleClient {
             }
             try {
                 encryption.establish(Arrays.copyOfRange(secret, 0, 16), identity.authParameter);
+                receiveBuffer.reset();
                 authenticate(identity.serialBytes).whenComplete((unused, authError) -> {
                     if (authError != null) {
                         chain.completeExceptionally(authError);
@@ -1176,6 +1179,7 @@ final class VehicleBleClient {
                 6000,
                 false
         );
+        request.ignoreMacMismatch = true;
         try {
             sendEncryptedRequest(
                     concat(hex("5AA50E3E045D00"), vehicleSerialBytes),
@@ -1380,6 +1384,10 @@ final class VehicleBleClient {
         } else {
             NinebotEncryption2.DecryptedFrame decoded = encryption.decryptFrame(wire);
             if (!decoded.valid) {
+                if (request.ignoreMacMismatch) {
+                    listener.onLog("忽略配对/切换密钥期间的旧会话响应帧（MAC 不匹配）");
+                    return;
+                }
                 throw new SecurityException("车辆响应 MAC 校验失败");
             }
             if (decoded.counter <= highestReceived) {
@@ -1612,6 +1620,7 @@ final class VehicleBleClient {
         ScheduledFuture<?> timeout;
         JavaConsumer<byte[]> interim;
         int requestCounter;
+        boolean ignoreMacMismatch;
 
         Pending(FramePredicate predicate, boolean initial, BluetoothGatt connection) {
             this.predicate = predicate;
