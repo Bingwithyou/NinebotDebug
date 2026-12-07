@@ -39,6 +39,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -2524,28 +2525,37 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 } catch (SecurityException ignored) {
                 }
             }
-            List<UUID> services = new ArrayList<>();
-            List<Integer> manufacturerIds = new ArrayList<>();
+            String trimmedName = (name == null || name.trim().isEmpty()) ? null : name.trim();
+            ScanHit existing = scanHits.get(device.getAddress());
+            if (trimmedName == null && existing != null) {
+                trimmedName = existing.advertisedName;
+            }
+            LinkedHashSet<UUID> serviceSet = new LinkedHashSet<>();
+            LinkedHashSet<Integer> manufacturerSet = new LinkedHashSet<>();
+            if (existing != null) {
+                serviceSet.addAll(existing.services);
+                manufacturerSet.addAll(existing.manufacturerIds);
+            }
             if (result.getScanRecord() != null) {
                 if (result.getScanRecord().getServiceUuids() != null) {
                     result.getScanRecord().getServiceUuids().forEach(
-                            parcelUuid -> services.add(parcelUuid.getUuid())
+                            parcelUuid -> serviceSet.add(parcelUuid.getUuid())
                     );
                 }
                 android.util.SparseArray<byte[]> data =
                         result.getScanRecord().getManufacturerSpecificData();
                 for (int index = 0; index < data.size(); index++) {
-                    manufacturerIds.add(data.keyAt(index));
+                    manufacturerSet.add(data.keyAt(index));
                 }
             }
             scanHits.put(
                     device.getAddress(),
                     new ScanHit(
                             device,
-                            name == null ? null : name.trim(),
+                            trimmedName,
                             result.getRssi(),
-                            services,
-                            manufacturerIds
+                            new ArrayList<>(serviceSet),
+                            new ArrayList<>(manufacturerSet)
                     )
             );
         }

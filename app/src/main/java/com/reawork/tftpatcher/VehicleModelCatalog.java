@@ -86,7 +86,7 @@ public final class VehicleModelCatalog {
 
     public static boolean isKnownSerial(String advertisedSerial) {
         String serial = normalize(advertisedSerial);
-        if (!serial.matches("^[A-Z0-9]{15}$")) {
+        if (!serial.matches("^[A-Z0-9]{14,15}$")) {
             return false;
         }
         return MODELS.containsKey(serial.substring(0, 4));
