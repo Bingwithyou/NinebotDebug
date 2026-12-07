@@ -11,6 +11,7 @@ import android.bluetooth.le.ScanSettings;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -25,6 +26,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.ImageView;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -91,6 +93,11 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private static final String MZ3_30_SPEED_SHA256 =
             "120cae28f60ea52fcf0f595800867916f84127822aebfc741eb09438649a6d24";
     private static final int MZ3_30_ENCRYPTED_SIZE = 418104;
+    private static final String MZ3_30_SPEED_TOGGLE_ASSET =
+            "MZ3_30_speed_toggle.bin";
+    private static final String MZ3_30_SPEED_TOGGLE_SHA256 =
+            "2525ee29e400560ed312f5c793b0e392b3385cfd13959441069f72be44a22919";
+    private static final int MZ3_30_SPEED_TOGGLE_ENCRYPTED_SIZE = 418160;
     private static final String FZ330_DIS_STOCK_ASSET =
             "FZ330_DIS_61358_stock.bin";
     private static final String FZ330_DIS_STOCK_SHA256 =
@@ -172,6 +179,11 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private long powerPeakOpenEpoch;
     private Button pBreathFirmwareButton;
     private LinearLayout lightingSection;
+    private LinearLayout mz3SpeedSection;
+    private CheckBox mz3SpeedUnlockCheck;
+    private TextView mz3SpeedStatusView;
+    private boolean mz3SpeedCheckProgrammatic;
+    private boolean mz3SpeedLastUnlocked;
     private LinearLayout firmwareSelector;
     private TextView firmwareDropdown;
     private TextView homeModelView;
@@ -185,6 +197,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private boolean pageAnimating;
     private Button disStockButton;
     private Button disSpeedButton;
+    private Button disMz3ToggleButton;
     private Button disF2zRescueButton;
     private TextView thirdPartyNoticeView;
     private Button disUnlockVoltageButton;
@@ -392,6 +405,45 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         TextView hint = AppUi.text(this, "连接并认证后可调整灯光", 12, AppUi.MUTED);
         hint.setPadding(dp(2), dp(14), 0, 0);
         lightingSection.addView(hint);
+
+        mz3SpeedSection = AppUi.column(this);
+        mz3SpeedSection.setVisibility(View.GONE);
+        mz3SpeedSection.addView(createSectionLabel("MZ3 30 速度显示"));
+        LinearLayout mz3Card = AppUi.card(this);
+        mz3Card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        mz3SpeedUnlockCheck = new CheckBox(this);
+        mz3SpeedUnlockCheck.setText("解锁实际速度显示");
+        mz3SpeedUnlockCheck.setTextColor(AppUi.TEXT);
+        mz3SpeedUnlockCheck.setTextSize(15);
+        mz3SpeedUnlockCheck.setTypeface(null, Typeface.BOLD);
+        mz3SpeedUnlockCheck.setButtonTintList(new ColorStateList(
+                new int[][]{
+                        new int[]{android.R.attr.state_checked},
+                        new int[]{}
+                },
+                new int[]{AppUi.ACCENT, AppUi.MUTED}
+        ));
+        mz3SpeedUnlockCheck.setEnabled(false);
+        mz3SpeedUnlockCheck.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (mz3SpeedCheckProgrammatic) return;
+            applyMz3SpeedUnlock(isChecked);
+        });
+        mz3Card.addView(mz3SpeedUnlockCheck, new LinearLayout.LayoutParams(-1, -2));
+        mz3SpeedStatusView = AppUi.text(this, "连接 MZ3 30 后将自动读取当前速度显示状态（点击刷新）", 12, AppUi.MUTED);
+        mz3SpeedStatusView.setPadding(dp(4), dp(8), 0, 0);
+        mz3SpeedStatusView.setOnClickListener(v -> refreshMz3SpeedUnlockState());
+        mz3Card.addView(mz3SpeedStatusView);
+        TextView mz3WarnView = AppUi.text(
+                this,
+                "提示：必须使用 可控速度显示固件 选项才生效，使用其他固件可能会导致未知后果",
+                12,
+                AppUi.ACCENT
+        );
+        mz3WarnView.setPadding(dp(4), dp(8), 0, 0);
+        mz3Card.addView(mz3WarnView);
+        mz3SpeedSection.addView(mz3Card);
+        root.addView(mz3SpeedSection);
+
         renderConnectionPill(false, false);
     }
 
@@ -428,6 +480,11 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         disSpeedButton.setEnabled(false);
         disSpeedButton.setOnClickListener(v -> confirmDisSpeedOta());
         addOperation(advanced, disSpeedButton, 0);
+        disMz3ToggleButton = createOperationButton("DIS · MZ3 30\n可控速度显示固件（默认不解锁）");
+        disMz3ToggleButton.setVisibility(View.GONE);
+        disMz3ToggleButton.setEnabled(false);
+        disMz3ToggleButton.setOnClickListener(v -> confirmDisMz3ToggleOta());
+        addOperation(advanced, disMz3ToggleButton, 0);
         disF2zRescueButton = createOperationButton("F2z 110 兼容恢复");
         disF2zRescueButton.setVisibility(View.GONE);
         disF2zRescueButton.setOnClickListener(v -> confirmF2zRescueOta());
@@ -758,6 +815,17 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             );
             disF2zRescueButton.setEnabled(
                     isF2z110Profile()
+                            && client.isAuthenticated()
+                            && !otaInProgress
+                            && !lightCommandInProgress
+            );
+        }
+        if (disMz3ToggleButton != null) {
+            disMz3ToggleButton.setVisibility(
+                    isMz3Profile() ? View.VISIBLE : View.GONE
+            );
+            disMz3ToggleButton.setEnabled(
+                    isMz3Profile()
                             && client.isAuthenticated()
                             && !otaInProgress
                             && !lightCommandInProgress
@@ -1424,6 +1492,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 return "FZ330 DIS 61358 原厂";
             case FZ330_DIS_SPEED_SHA256:
                 return "FZ330 DIS 61358 解速 v4";
+            case MZ3_30_SPEED_TOGGLE_SHA256:
+                return "MZ3 30 可控速度显示固件";
             case "7b1fe3e991e46bd17ae0f5bfd817efcaa00b94a4c895b58752c1e3742321e6f5":
                 return "DIS 原厂 v601";
             case "896707acff852ba2c8902ad6c9b424690130e72b3b2f5094ea0f0b3939b99973":
@@ -1612,6 +1682,172 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 )
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    private void confirmDisMz3ToggleOta() {
+        if (!isMz3Profile()) {
+            status("可控速度显示固件仅用于 MZ3 30。");
+            return;
+        }
+        if (!client.isAuthenticated()) {
+            status("请先完成车辆认证。");
+            return;
+        }
+        if (otaInProgress) {
+            status("已有固件操作正在执行。");
+            return;
+        }
+        String message = "目标：MZ3 30 DIS 仪表控制器\n\n"
+                + "这份固件可以在 NinebotDebug App 里实时调整是否解锁速度显示限制，默认不解锁。\n"
+                + "切换状态写入仪表非易失存储，掉电保持；随时可通过本页勾选框开启或恢复原厂 25 km/h 表显。\n\n"
+                + "写入期间保持车辆上电，不要锁车或断开蓝牙。";
+        new AppDialog.Builder(this)
+                .setTitle("确认写入 MZ3 30 可控速度显示固件")
+                .setMessage(message)
+                .setPositiveButton(
+                        "继续",
+                        (dialog, which) -> showFinalFirmwareConfirmation(
+                                "DIS 仪表控制器",
+                                () -> loadAndStartDisOta(
+                                        MZ3_30_SPEED_TOGGLE_ASSET,
+                                        MZ3_30_SPEED_TOGGLE_SHA256,
+                                        "MZ3 30 可控速度显示固件",
+                                        MZ3_30_SPEED_TOGGLE_ENCRYPTED_SIZE
+                                )
+                        )
+                )
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private boolean isConnectedMz3Vehicle() {
+        if (!client.isAuthenticated() || currentIdentity == null) {
+            return false;
+        }
+        String serial = currentIdentity.serial;
+        if (serial == null || serial.length() < 4) {
+            return false;
+        }
+        String code = serial.substring(0, 4).toUpperCase(Locale.US);
+        return "4LDA".equals(code) || "4LDB".equals(code);
+    }
+
+    private void updateMz3SpeedSectionUi(boolean authenticated) {
+        if (mz3SpeedSection == null || mz3SpeedUnlockCheck == null) {
+            return;
+        }
+        boolean show = authenticated && isConnectedMz3Vehicle();
+        mz3SpeedSection.setVisibility(show ? View.VISIBLE : View.GONE);
+        mz3SpeedUnlockCheck.setEnabled(show && !otaInProgress && !lightCommandInProgress);
+        if (!show) {
+            mz3SpeedLastUnlocked = false;
+            setMz3SpeedCheckSilently(false);
+            if (mz3SpeedStatusView != null) {
+                mz3SpeedStatusView.setText("连接 MZ3 30 后将自动读取当前速度显示状态（点击刷新）");
+            }
+        }
+    }
+
+    private void setMz3SpeedCheckSilently(boolean checked) {
+        if (mz3SpeedUnlockCheck == null) {
+            return;
+        }
+        mz3SpeedCheckProgrammatic = true;
+        try {
+            mz3SpeedUnlockCheck.setChecked(checked);
+        } finally {
+            mz3SpeedCheckProgrammatic = false;
+        }
+    }
+
+    private void refreshMz3SpeedUnlockState() {
+        if (!client.isAuthenticated() || !isConnectedMz3Vehicle() || otaInProgress || lightCommandInProgress) {
+            return;
+        }
+        lightCommandInProgress = true;
+        updateConnectionUi(true);
+        if (mz3SpeedStatusView != null) {
+            mz3SpeedStatusView.setText("正在读取 DIS[0xFE] 当前状态…");
+        }
+        client.readMz3SpeedUnlock().whenComplete((state, error) -> runOnUiThread(() -> {
+            lightCommandInProgress = false;
+            if (error != null) {
+                if (mz3SpeedStatusView != null) {
+                    mz3SpeedStatusView.setText("读取失败（点击重试）：" + safeMessage(error));
+                }
+                reportView.append("\n[MZ3 SPEED] read failed: " + safeMessage(error));
+            } else {
+                mz3SpeedLastUnlocked = state.unlocked;
+                setMz3SpeedCheckSilently(state.unlocked);
+                if (mz3SpeedStatusView != null) {
+                    mz3SpeedStatusView.setText(String.format(
+                            Locale.US,
+                            "当前状态：%s（DIS[0xFE]=0x%04X · 掉电保存，点击刷新）",
+                            state.unlocked ? "已解锁实际速度显示" : "默认不解锁（原厂 25 km/h 表显）",
+                            state.rawValue & 0xFFFF
+                    ));
+                }
+                reportView.append(String.format(
+                        Locale.US,
+                        "\n[MZ3 SPEED] read DIS[0xFE]=0x%04X unlocked=%s",
+                        state.rawValue & 0xFFFF,
+                        state.unlocked
+                ));
+            }
+            updateConnectionUi(client.isAuthenticated());
+        }));
+    }
+
+    private void applyMz3SpeedUnlock(boolean unlock) {
+        if (!client.isAuthenticated() || !isConnectedMz3Vehicle()) {
+            setMz3SpeedCheckSilently(mz3SpeedLastUnlocked);
+            return;
+        }
+        if (otaInProgress || lightCommandInProgress) {
+            setMz3SpeedCheckSilently(mz3SpeedLastUnlocked);
+            status("已有操作正在执行，请稍候。");
+            return;
+        }
+        lightCommandInProgress = true;
+        updateConnectionUi(true);
+        if (mz3SpeedStatusView != null) {
+            mz3SpeedStatusView.setText(unlock
+                    ? "正在写入 DIS[0xFE]=0x5A01（开启真实速度显示）…"
+                    : "正在写入 DIS[0xFE]=0x5A00（恢复原厂 25 km/h 表显）…");
+        }
+        client.setMz3SpeedUnlock(unlock).whenComplete((state, error) -> runOnUiThread(() -> {
+            lightCommandInProgress = false;
+            if (error != null) {
+                setMz3SpeedCheckSilently(mz3SpeedLastUnlocked);
+                String msg = safeMessage(error);
+                if (mz3SpeedStatusView != null) {
+                    mz3SpeedStatusView.setText("切换失败（点击刷新）：" + msg);
+                }
+                status("MZ3 30 速度显示切换失败：" + msg);
+                reportView.append("\n[MZ3 SPEED] write failed: " + msg);
+            } else {
+                mz3SpeedLastUnlocked = state.unlocked;
+                setMz3SpeedCheckSilently(state.unlocked);
+                if (mz3SpeedStatusView != null) {
+                    mz3SpeedStatusView.setText(String.format(
+                            Locale.US,
+                            "当前状态：%s（DIS[0xFE]=0x%04X · 掉电保存，点击刷新）",
+                            state.unlocked ? "已解锁实际速度显示" : "默认不解锁（原厂 25 km/h 表显）",
+                            state.rawValue & 0xFFFF
+                    ));
+                }
+                status(state.unlocked
+                        ? "MZ3 30 已解锁实际速度显示（掉电保存）"
+                        : "MZ3 30 已恢复原厂 25 km/h 速度表显（掉电保存）");
+                reportView.append(String.format(
+                        Locale.US,
+                        "\n[MZ3 SPEED] set unlocked=%s confirmed DIS[0xFE]=0x%04X",
+                        state.unlocked,
+                        state.rawValue & 0xFFFF
+                ));
+            }
+            updateConnectionUi(client.isAuthenticated());
+        }));
     }
 
     private void confirmDisVoltageOta(boolean stock) {
@@ -2171,6 +2407,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                     "\n\nAUTHENTICATION: OK\n[DIS OTA / ROLLBACK] READY"
                             + "\n[TFT OTA / ROLLBACK] READY"
             );
+            if (isConnectedMz3Vehicle()) {
+                refreshMz3SpeedUnlockState();
+            }
         });
     }
 
@@ -2256,6 +2495,15 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                         && !otaInProgress
                         && !lightCommandInProgress
         );
+        if (disMz3ToggleButton != null) {
+            disMz3ToggleButton.setEnabled(
+                    connected
+                            && client.isAuthenticated()
+                            && isMz3Profile()
+                            && !otaInProgress
+                            && !lightCommandInProgress
+            );
+        }
         disUnlockVoltageButton.setEnabled(
                 connected && client.isAuthenticated() && !otaInProgress && !lightCommandInProgress
         );
@@ -2298,6 +2546,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             disStockButton.setEnabled(false);
             disSpeedButton.setEnabled(false);
             disF2zRescueButton.setEnabled(false);
+            if (disMz3ToggleButton != null) {
+                disMz3ToggleButton.setEnabled(false);
+            }
             disUnlockVoltageButton.setEnabled(false);
             disStockVoltageButton.setEnabled(false);
             tftStockButton.setEnabled(false);
@@ -2308,6 +2559,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             otaInProgress = false;
             lightCommandInProgress = false;
         }
+        updateMz3SpeedSectionUi(authenticated);
     }
 
     private void status(String message) {

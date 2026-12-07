@@ -44,7 +44,14 @@ final class VehicleBleClient {
     private static final int CMD_IAP_WRITE = 8;
     private static final int CMD_IAP_CRC = 9;
     private static final int CMD_IAP_RESET = 10;
+    private static final int CMD_READ = 1;
+    private static final int CMD_WRITE = 2;
     private static final int CMD_WRITE_NR = 3;
+    private static final int CMD_READ_ACK = 4;
+    private static final int CMD_WRITE_ACK = 5;
+    private static final int MZ3_SPEED_TOGGLE_REG = 0xFE;
+    private static final int MZ3_SPEED_UNLOCK_MAGIC = 0x5A01;
+    private static final int MZ3_SPEED_LOCK_MAGIC = 0x5A00;
     private static final int DIS_HANDLE_RGB1_INDEX = 142;
     private static final int DIS_HANDLE_RGB2_INDEX = 157;
     private static final int DIS_IAP_LENGTH = 128;
@@ -545,6 +552,126 @@ final class VehicleBleClient {
         thread.setDaemon(true);
         thread.start();
         return result;
+    }
+
+    static final class Mz3SpeedToggleState {
+        final boolean unlocked;
+        final int rawValue;
+
+        Mz3SpeedToggleState(boolean unlocked, int rawValue) {
+            this.unlocked = unlocked;
+            this.rawValue = rawValue;
+        }
+    }
+
+    CompletableFuture<Mz3SpeedToggleState> readMz3SpeedUnlock() {
+        return exchangeMz3SpeedUnlock(null);
+    }
+
+    CompletableFuture<Mz3SpeedToggleState> setMz3SpeedUnlock(boolean unlock) {
+        return exchangeMz3SpeedUnlock(unlock);
+    }
+
+    private CompletableFuture<Mz3SpeedToggleState> exchangeMz3SpeedUnlock(Boolean targetUnlock) {
+        CompletableFuture<Mz3SpeedToggleState> result = new CompletableFuture<>();
+        if (!authenticated || otaInProgress || pending != null) {
+            result.completeExceptionally(new IllegalStateException(!authenticated
+                    ? "车辆尚未完成 Encryption2 认证" : "已有固件或诊断操作正在执行"));
+            return result;
+        }
+        otaInProgress = true;
+        Pending initialRequest;
+        try {
+            if (targetUnlock != null) {
+                initialRequest = newPending(
+                        VehicleBleClient::isMz3WriteAck,
+                        3000,
+                        false,
+                        false
+                );
+            } else {
+                initialRequest = newPending(
+                        frame -> frame.length >= 9
+                                && (frame[3] & 0xFF) == DIS_BOARD_ID
+                                && (frame[4] & 0xFF) == PROTOCOL2_BT_ID
+                                && (frame[5] & 0xFF) == CMD_READ_ACK
+                                && (frame[6] & 0xFF) == MZ3_SPEED_TOGGLE_REG,
+                        3000,
+                        false,
+                        false
+                );
+            }
+        } catch (Throwable error) {
+            otaInProgress = false;
+            result.completeExceptionally(error);
+            return result;
+        }
+
+        Thread thread = new Thread(() -> {
+            Pending activeRequest = initialRequest;
+            try {
+                if (targetUnlock != null) {
+                    int magic = targetUnlock ? MZ3_SPEED_UNLOCK_MAGIC : MZ3_SPEED_LOCK_MAGIC;
+                    byte[] payload = new byte[]{(byte) (magic & 0xFF), (byte) ((magic >>> 8) & 0xFF)};
+                    sendEncryptedRequest(
+                            buildBoardPlainFrame(DIS_BOARD_ID, CMD_WRITE, MZ3_SPEED_TOGGLE_REG, payload),
+                            activeRequest
+                    );
+                    activeRequest.future.get();
+                    Thread.sleep(150L);
+                    activeRequest = newPending(
+                            frame -> frame.length >= 9
+                                    && (frame[3] & 0xFF) == DIS_BOARD_ID
+                                    && (frame[4] & 0xFF) == PROTOCOL2_BT_ID
+                                    && (frame[5] & 0xFF) == CMD_READ_ACK
+                                    && (frame[6] & 0xFF) == MZ3_SPEED_TOGGLE_REG,
+                            3000,
+                            false,
+                            false
+                    );
+                }
+                sendEncryptedRequest(
+                        buildBoardPlainFrame(DIS_BOARD_ID, CMD_READ, MZ3_SPEED_TOGGLE_REG, new byte[]{0x02}),
+                        activeRequest
+                );
+                byte[] reply = activeRequest.future.get();
+                int raw = readUnsignedShortLe(reply, 7);
+                boolean unlocked = raw == MZ3_SPEED_UNLOCK_MAGIC;
+                if (targetUnlock != null && unlocked != targetUnlock) {
+                    throw new IllegalStateException(String.format(
+                            Locale.US,
+                            "写入校验不一致（回读 0x%04X），请确认已刷入 MZ3 30 可控速度显示固件",
+                            raw
+                    ));
+                }
+                releaseRequestBusy(activeRequest);
+                result.complete(new Mz3SpeedToggleState(unlocked, raw));
+            } catch (Throwable error) {
+                completeExceptionally(activeRequest, error);
+                releaseRequestBusy(activeRequest);
+                result.completeExceptionally(error);
+            }
+        }, "mz3-speed-toggle");
+        thread.setDaemon(true);
+        thread.start();
+        return result;
+    }
+
+    private static boolean isMz3WriteAck(byte[] frame) {
+        if (frame == null || frame.length < 7
+                || (frame[3] & 0xFF) != DIS_BOARD_ID
+                || (frame[4] & 0xFF) != PROTOCOL2_BT_ID
+                || (frame[5] & 0xFF) != CMD_WRITE_ACK) {
+            return false;
+        }
+        int arg = frame[6] & 0xFF;
+        if (arg == MZ3_SPEED_TOGGLE_REG) {
+            return true;
+        }
+        if (frame.length >= 8 && (frame[7] & 0xFF) == MZ3_SPEED_TOGGLE_REG) {
+            return true;
+        }
+        return frame.length == 7 && arg == 0;
     }
 
     CompletableFuture<Void> startDisOta(
@@ -1286,6 +1413,15 @@ final class VehicleBleClient {
     }
 
     private synchronized Pending newPending(FramePredicate predicate, long timeoutMs, boolean initial) {
+        return newPending(predicate, timeoutMs, initial, true);
+    }
+
+    private synchronized Pending newPending(
+            FramePredicate predicate,
+            long timeoutMs,
+            boolean initial,
+            boolean disconnectOnTimeout
+    ) {
         if (gatt == null || scheduler.isShutdown()) {
             throw new IllegalStateException("Bluetooth disconnected");
         }
@@ -1297,9 +1433,16 @@ final class VehicleBleClient {
         request.timeout = scheduler.schedule(() -> {
             synchronized (VehicleBleClient.this) {
                 if (pending == request) {
-                    listener.onLog("车辆响应超时，已断开连接");
-                    disconnect("车辆响应超时，已断开连接",
-                            new TimeoutException("车辆响应超时；连接已停止以确保状态确定"));
+                    if (disconnectOnTimeout) {
+                        listener.onLog("车辆响应超时，已断开连接");
+                        disconnect("车辆响应超时，已断开连接",
+                                new TimeoutException("车辆响应超时；连接已停止以确保状态确定"));
+                    } else {
+                        pending = null;
+                        listener.onLog("车辆响应超时（保持蓝牙连接）");
+                        request.future.completeExceptionally(
+                                new TimeoutException("车辆响应超时，请稍后重试"));
+                    }
                 }
             }
         }, timeoutMs, TimeUnit.MILLISECONDS);
