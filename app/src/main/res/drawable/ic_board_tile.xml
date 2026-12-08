@@ -5,17 +5,17 @@
     android:viewportWidth="40"
     android:viewportHeight="40">
     <path
-        android:fillColor="#2B1A1F"
+        android:fillColor="#22262D"
         android:pathData="M20,1a19,19 0,1 0,0,38a19,19 0,1 0,0,-38" />
     <path
         android:fillColor="@android:color/transparent"
         android:pathData="M20,1a19,19 0,1 0,0,38a19,19 0,1 0,0,-38"
-        android:strokeColor="#5C3540"
+        android:strokeColor="#2C313A"
         android:strokeWidth="1" />
     <path
         android:fillColor="@android:color/transparent"
         android:pathData="M14,13 L26,13 L26,27 L14,27 Z"
-        android:strokeColor="#8A93A3"
+        android:strokeColor="#929BAA"
         android:strokeLineJoin="round"
         android:strokeWidth="1.5" />
     <path

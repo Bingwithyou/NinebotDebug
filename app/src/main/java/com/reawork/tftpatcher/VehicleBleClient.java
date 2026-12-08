@@ -129,28 +129,32 @@ final class VehicleBleClient {
         authenticated = false;
         writeInProgress = false;
         assumeNoResponseCallbacksMissing = false;
-        deviceName = advertisedName;
-        if (deviceName == null || deviceName.isEmpty()) {
-            deviceName = device.getName();
-        }
-        if (deviceName == null || deviceName.isEmpty()) {
-            fail("蓝牙广播名称不可用，无法派生 Encryption2 初始密钥");
-            return;
-        }
-        listener.onLog(
-                "selected_device_name=" + deviceName
-                        + " address=" + maskAddress(device.getAddress())
-        );
-        listener.onStatus("正在建立 GATT 连接…");
-        if (Build.VERSION.SDK_INT >= 23) {
-            gatt = device.connectGatt(
-                    context,
-                    false,
-                    gattCallback,
-                    BluetoothDevice.TRANSPORT_LE
+        try {
+            deviceName = advertisedName;
+            if (deviceName == null || deviceName.isEmpty()) {
+                deviceName = device.getName();
+            }
+            if (deviceName == null || deviceName.isEmpty()) {
+                fail("蓝牙广播名称不可用，无法派生 Encryption2 初始密钥");
+                return;
+            }
+            listener.onLog(
+                    "selected_device_name=" + deviceName
+                            + " address=" + maskAddress(device.getAddress())
             );
-        } else {
-            gatt = device.connectGatt(context, false, gattCallback);
+            listener.onStatus("正在建立 GATT 连接…");
+            if (Build.VERSION.SDK_INT >= 23) {
+                gatt = device.connectGatt(
+                        context,
+                        false,
+                        gattCallback,
+                        BluetoothDevice.TRANSPORT_LE
+                );
+            } else {
+                gatt = device.connectGatt(context, false, gattCallback);
+            }
+        } catch (SecurityException error) {
+            handlePermissionRevoked(error);
         }
     }
 
@@ -1293,9 +1297,14 @@ final class VehicleBleClient {
             channel.setWriteType(writeType);
             channel.setValue(wire);
             writeInProgress = true;
-            if (!expectedGatt.writeCharacteristic(channel)) {
-                writeInProgress = false;
-                throw new IllegalStateException("Android rejected the Bluetooth write");
+            try {
+                if (!expectedGatt.writeCharacteristic(channel)) {
+                    writeInProgress = false;
+                    throw new IllegalStateException("Android rejected the Bluetooth write");
+                }
+            } catch (SecurityException error) {
+                handlePermissionRevoked(error);
+                throw error;
             }
         }
     }
@@ -1305,28 +1314,32 @@ final class VehicleBleClient {
             fail("车辆通知通道不可用");
             return;
         }
-        if (!gatt.setCharacteristicNotification(rx, true)) {
-            fail("无法启用车辆通知");
-            return;
-        }
-        BluetoothGattDescriptor descriptor = rx.getDescriptor(CCCD);
-        if (descriptor == null) {
-            fail("车辆通知描述符缺失");
-            return;
-        }
-        boolean indicationOnly =
-                (rx.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY) == 0
-                        && (rx.getProperties()
-                        & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0;
-        descriptor.setValue(
-                indicationOnly
-                        ? BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
-                        : BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-        );
-        writeInProgress = true;
-        if (!gatt.writeDescriptor(descriptor)) {
-            writeInProgress = false;
-            fail("无法写入通知描述符");
+        try {
+            if (!gatt.setCharacteristicNotification(rx, true)) {
+                fail("无法启用车辆通知");
+                return;
+            }
+            BluetoothGattDescriptor descriptor = rx.getDescriptor(CCCD);
+            if (descriptor == null) {
+                fail("车辆通知描述符缺失");
+                return;
+            }
+            boolean indicationOnly =
+                    (rx.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY) == 0
+                            && (rx.getProperties()
+                            & BluetoothGattCharacteristic.PROPERTY_INDICATE) != 0;
+            descriptor.setValue(
+                    indicationOnly
+                            ? BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+                            : BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            );
+            writeInProgress = true;
+            if (!gatt.writeDescriptor(descriptor)) {
+                writeInProgress = false;
+                fail("无法写入通知描述符");
+            }
+        } catch (SecurityException error) {
+            handlePermissionRevoked(error);
         }
     }
 
@@ -1417,6 +1430,10 @@ final class VehicleBleClient {
         disconnect(message);
     }
 
+    private synchronized void handlePermissionRevoked(SecurityException error) {
+        disconnect("蓝牙权限已失效，请重新授权后连接", error);
+    }
+
     private synchronized void closeGatt() {
         BluetoothGatt oldGatt = gatt;
         gatt = null;
@@ -1425,10 +1442,12 @@ final class VehicleBleClient {
         if (oldGatt != null) {
             try {
                 oldGatt.disconnect();
+            } catch (SecurityException ignored) {
             } catch (Exception ignored) {
             }
             try {
                 oldGatt.close();
+            } catch (SecurityException ignored) {
             } catch (Exception ignored) {
             }
         }
@@ -1456,8 +1475,12 @@ final class VehicleBleClient {
                 if (callbackGatt != gatt) return;
                 if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                     listener.onStatus("GATT 已连接，正在协商 MTU…");
-                    if (!callbackGatt.requestMtu(517)) {
-                        callbackGatt.discoverServices();
+                    try {
+                        if (!callbackGatt.requestMtu(517)) {
+                            callbackGatt.discoverServices();
+                        }
+                    } catch (SecurityException error) {
+                        handlePermissionRevoked(error);
                     }
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     disconnect("车辆蓝牙已断开");
@@ -1472,7 +1495,11 @@ final class VehicleBleClient {
             synchronized (VehicleBleClient.this) {
                 if (callbackGatt != gatt) return;
                 listener.onLog("MTU=" + mtu + " status=" + status);
-                callbackGatt.discoverServices();
+                try {
+                    callbackGatt.discoverServices();
+                } catch (SecurityException error) {
+                    handlePermissionRevoked(error);
+                }
             }
         }
 

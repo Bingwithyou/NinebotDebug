@@ -26,53 +26,65 @@ final class LightingColorPanel extends LinearLayout {
     private final ColorField field;
     private final TextView preview;
     private final EditText hex;
+    private final TextView error;
     private boolean updating;
 
     LightingColorPanel(Context context, int initialColor) {
         super(context);
         setOrientation(VERTICAL);
+        TextView heading = AppUi.text(context, "颜色", 13, AppUi.MUTED);
+        addView(heading);
         preview = new TextView(context);
         preview.setGravity(Gravity.CENTER);
         preview.setTextSize(12);
         preview.setTypeface(null, android.graphics.Typeface.BOLD);
         LinearLayout inputRow = new LinearLayout(context);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
-        inputRow.addView(preview, new LayoutParams(dp(48), dp(48)));
+        inputRow.addView(preview, new LayoutParams(dp(52), dp(52)));
         TextView label = new TextView(context);
         label.setText("#");
-        label.setTextColor(0xFFBAC5D6);
+        label.setTextColor(AppUi.MUTED);
         label.setTextSize(18);
         label.setPadding(dp(12), 0, dp(8), 0);
         inputRow.addView(label);
         hex = new EditText(context);
         hex.setSingleLine(true);
-        hex.setTextColor(Color.WHITE);
+        hex.setTextColor(AppUi.TEXT);
         hex.setTextSize(16);
         hex.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         hex.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
         hex.setPadding(dp(12), dp(8), dp(12), dp(8));
-        hex.setBackground(background(0xFF171E2B, 0xFF344159, dp(10)));
+        hex.setBackground(AppUi.shape(context, AppUi.SURFACE, 0, 16));
+        hex.setTypeface(android.graphics.Typeface.MONOSPACE);
+        hex.setBackgroundTintList(null);
         hex.setSelectAllOnFocus(true);
         hex.setContentDescription("6 位 RGB 十六进制颜色");
-        inputRow.addView(hex, new LayoutParams(0, dp(48), 1));
-        addView(inputRow);
+        inputRow.addView(hex, new LayoutParams(0, dp(52), 1));
         field = new ColorField(context);
-        LayoutParams fieldParams = new LayoutParams(LayoutParams.MATCH_PARENT, dp(168));
-        fieldParams.topMargin = dp(6);
+        LayoutParams fieldParams = new LayoutParams(LayoutParams.MATCH_PARENT, dp(238));
+        fieldParams.topMargin = dp(12);
         addView(field, fieldParams);
+        LayoutParams inputParams = new LayoutParams(LayoutParams.MATCH_PARENT, dp(52));
+        inputParams.topMargin = dp(8);
+        addView(inputRow, inputParams);
+        error = AppUi.text(context, "", 11, 0xFFFF9E9E);
+        error.setVisibility(GONE);
+        error.setPadding(0, dp(6), 0, 0);
+        addView(error);
         int[] colors = {0xFFFF69B4, 0xFFFF303D, 0xFFFFD740, 0xFF39E998,
                 0xFF27B8FF, 0xFF9C66FF, 0xFFFFFFFF, 0xFF000000};
         for (int row = 0; row < 2; row++) {
             LinearLayout swatches = new LinearLayout(context);
-            swatches.setPadding(0, dp(6), 0, 0);
+            swatches.setPadding(0, dp(12), 0, 0);
             for (int column = 0; column < 4; column++) {
                 final int color = colors[row * 4 + column];
                 TextView swatch = new TextView(context);
-                swatch.setBackground(background(color, 0xFF77849C, dp(8)));
+                swatch.setBackground(background(color, AppUi.BORDER, dp(14)));
                 swatch.setContentDescription(String.format(Locale.US, "选择 #%06X", color & 0xFFFFFF));
                 LayoutParams lp = new LayoutParams(0, dp(48), 1);
                 lp.setMarginEnd(column == 3 ? 0 : dp(6));
                 swatches.addView(swatch, lp);
+                AppMotion.pressFeedback(swatch);
                 swatch.setOnClickListener(v -> setColor(color));
             }
             addView(swatches);
@@ -85,6 +97,7 @@ final class LightingColorPanel extends LinearLayout {
                     int color = 0xFF000000 | Integer.parseInt(s.toString(), 16);
                     field.setColor(color);
                     renderPreview(color);
+                    error.setVisibility(GONE);
                 }
             }
             public void afterTextChanged(Editable s) { }
@@ -97,10 +110,28 @@ final class LightingColorPanel extends LinearLayout {
         updateText(color);
     }
 
+    @Override public void setEnabled(boolean enabled) {
+        super.setEnabled(enabled);
+        if (field != null) field.setEnabled(enabled);
+        if (hex != null) hex.setEnabled(enabled);
+        for (int row = 0; row < getChildCount(); row++) {
+            android.view.View child = getChildAt(row);
+            child.setEnabled(enabled);
+            if (child instanceof LinearLayout) {
+                LinearLayout line = (LinearLayout) child;
+                for (int column = 0; column < line.getChildCount(); column++) {
+                    line.getChildAt(column).setEnabled(enabled);
+                }
+            }
+        }
+        setAlpha(enabled ? 1f : .55f);
+    }
+
     int selectedColor() {
         String value = hex.getText().toString();
         if (!value.matches("[0-9a-fA-F]{6}")) {
-            hex.setError("请输入 6 位 RGB 色值");
+            error.setText("请输入 6 位 RGB 色值");
+            error.setVisibility(VISIBLE);
             throw new IllegalArgumentException("请输入 6 位 RGB 色值");
         }
         return 0xFF000000 | Integer.parseInt(value, 16);
@@ -110,11 +141,12 @@ final class LightingColorPanel extends LinearLayout {
         updating = true;
         hex.setText(String.format(Locale.US, "%06X", color & 0xFFFFFF));
         updating = false;
+        error.setVisibility(GONE);
         renderPreview(color);
     }
 
     private void renderPreview(int color) {
-        preview.setBackground(background(color, 0xFF6F7E96, dp(14)));
+        preview.setBackground(background(color, AppUi.BORDER, dp(16)));
         double luma = .2126 * Color.red(color) + .7152 * Color.green(color) + .0722 * Color.blue(color);
         preview.setTextColor(luma > 145 ? 0xFF111722 : Color.WHITE);
         preview.setText("");
@@ -158,15 +190,15 @@ final class LightingColorPanel extends LinearLayout {
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             float pad = dp(8);
-            square.set(pad, pad, getWidth() - pad, getHeight() - dp(60));
-            hueBar.set(pad, getHeight() - dp(38), getWidth() - pad, getHeight() - dp(14));
+            square.set(pad, pad, getWidth() - pad, getHeight() - dp(58));
+            hueBar.set(pad, getHeight() - dp(34), getWidth() - pad, getHeight() - dp(12));
             int fullHue = Color.HSVToColor(new float[]{hsv[0], 1, 1});
             paint.setShader(new LinearGradient(square.left, 0, square.right, 0,
                     Color.WHITE, fullHue, Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(square, dp(9), dp(9), paint);
+            canvas.drawRoundRect(square, dp(16), dp(16), paint);
             paint.setShader(new LinearGradient(0, square.top, 0, square.bottom,
                     Color.TRANSPARENT, Color.BLACK, Shader.TileMode.CLAMP));
-            canvas.drawRoundRect(square, dp(9), dp(9), paint);
+            canvas.drawRoundRect(square, dp(16), dp(16), paint);
             paint.setShader(new LinearGradient(hueBar.left, 0, hueBar.right, 0,
                     new int[]{Color.RED, Color.YELLOW, Color.GREEN, Color.CYAN, Color.BLUE,
                             Color.MAGENTA, Color.RED}, null, Shader.TileMode.CLAMP));
@@ -179,7 +211,7 @@ final class LightingColorPanel extends LinearLayout {
         private void marker(Canvas canvas, float x, float y) {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(dp(4));
-            paint.setColor(0xFF18202D);
+            paint.setColor(AppUi.BG);
             canvas.drawCircle(x, y, dp(7), paint);
             paint.setStrokeWidth(dp(2));
             paint.setColor(Color.WHITE);

@@ -4,18 +4,16 @@ import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-
 import java.util.concurrent.CompletableFuture;
 
-/** Custom editor for the three base lighting modes and independent power strobe. */
 final class LightingEditorDialog extends Dialog {
     interface Actions {
         CompletableFuture<LightingProtocol.Settings> applyBase(LightingProtocol.State setting);
@@ -24,9 +22,10 @@ final class LightingEditorDialog extends Dialog {
 
     private final int zone;
     private final Actions actions;
-    private final TextView[] modeChips = new TextView[3];
+    private final TextView[] modes = new TextView[3];
     private final TextView message;
     private final TextView apply;
+    private final TextView defaults;
     private final LightingColorPanel colors;
     private int baseMode;
     private boolean busy;
@@ -37,65 +36,79 @@ final class LightingEditorDialog extends Dialog {
         this.actions = actions;
         baseMode = base.mode;
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout root = column();
-        root.setPadding(dp(20), dp(18), dp(20), dp(12));
-        root.setBackground(LightingColorPanel.background(0xFF0D131E, 0xFF344057, dp(24)));
-        LinearLayout titleRow = new LinearLayout(context);
-        titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = text(LightingProtocol.zoneName(zone), 20, 0xFFF2F6FF);
+        LinearLayout root = AppUi.column(context);
+        root.setBackgroundColor(AppUi.BG);
+        root.setPadding(dp(22), dp(10), dp(22), dp(12));
+        LinearLayout header = new LinearLayout(context);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        UiIconView back = new UiIconView(context, "back", AppUi.TEXT);
+        back.setContentDescription("返回灯光设置");
+        back.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        back.setOnClickListener(v -> { if (!busy) dismiss(); });
+        header.addView(back, new LinearLayout.LayoutParams(dp(44), dp(52)));
+        TextView title = AppUi.text(context, LightingProtocol.zoneName(zone), 21, AppUi.TEXT);
         title.setTypeface(null, Typeface.BOLD);
-        titleRow.addView(title, new LinearLayout.LayoutParams(0, dp(48), 1));
-        TextView close = button("关闭", false);
-        titleRow.addView(close, new LinearLayout.LayoutParams(dp(56), dp(48)));
-        close.setOnClickListener(v -> { if (!busy) dismiss(); });
-        root.addView(titleRow);
-        TextView help = text("设置仅本次开机有效，关机后重置。", 11, 0xFFA0AEC4);
-        help.setPadding(0, dp(4), 0, dp(10));
-        root.addView(help);
-        LinearLayout modes = new LinearLayout(context);
-        for (int i = 0; i < modeChips.length; i++) {
-            final int choice = i;
-            TextView chip = button(LightingProtocol.modeName(i), false);
-            modeChips[i] = chip;
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(52), 1);
-            lp.setMarginEnd(i == modeChips.length - 1 ? 0 : dp(5));
-            modes.addView(chip, lp);
-            chip.setOnClickListener(v -> {
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        title.setPadding(dp(8), 0, 0, 0);
+        header.addView(title, new LinearLayout.LayoutParams(0, dp(52), 1));
+        root.addView(header);
+
+        ScrollView scroll = new ScrollView(context);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout body = AppUi.column(context);
+        body.setPadding(0, dp(18), 0, dp(12));
+        body.addView(AppUi.text(context, "灯效", 13, AppUi.MUTED));
+        LinearLayout segments = new LinearLayout(context);
+        segments.setPadding(dp(4), dp(4), dp(4), dp(4));
+        segments.setBackground(AppUi.shape(context, AppUi.SURFACE, 0, 18));
+        String[] labels = {"常亮", "爆闪", "呼吸"};
+        for (int i = 0; i < modes.length; i++) {
+            final int selected = i;
+            modes[i] = AppUi.button(context, labels[i], false);
+            segments.addView(modes[i], new LinearLayout.LayoutParams(0, dp(46), 1));
+            modes[i].setOnClickListener(v -> {
                 if (busy) return;
-                baseMode = choice;
+                baseMode = selected;
                 refreshSelection();
             });
         }
-        root.addView(modes);
-        if (zone == LightingProtocol.RUNNING) {
-            TextView powerPeak = button("功率爆闪  ›", false);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-            lp.topMargin = dp(8);
-            root.addView(powerPeak, lp);
-            powerPeak.setOnClickListener(v -> { if (!busy) { dismiss(); actions.openPowerPeak(); } });
-        }
-        ScrollView scroll = new ScrollView(context);
-        LinearLayout body = column();
-        body.setPadding(0, dp(12), 0, dp(8));
+        LinearLayout.LayoutParams segmentsLp = full(54);
+        segmentsLp.topMargin = dp(10);
+        body.addView(segments, segmentsLp);
         colors = new LightingColorPanel(context, base.rgb());
-        body.addView(colors);
-        TextView hint = text(zone == LightingProtocol.RUNNING
-                ? "单色保留原厂功率变蓝；爆闪、呼吸使用所选颜色。"
-                : "选择黑色可关闭本组灯。", 11, 0xFF8D9DB4);
-        hint.setPadding(0, dp(8), 0, dp(4));
-        body.addView(hint);
+        LinearLayout.LayoutParams colorsLp = full(ViewGroup.LayoutParams.WRAP_CONTENT);
+        colorsLp.topMargin = dp(24);
+        body.addView(colors, colorsLp);
+        TextView note = AppUi.text(context, zone == LightingProtocol.RUNNING
+                ? "常亮沿用原厂功率变色；动画保持所选颜色。" : "黑色关闭本组灯光。", 11, AppUi.MUTED);
+        note.setPadding(0, dp(10), 0, dp(4));
+        body.addView(note);
+        if (zone == LightingProtocol.RUNNING) {
+            LinearLayout rule = new LinearLayout(context);
+            rule.setGravity(Gravity.CENTER_VERTICAL);
+            rule.setPadding(dp(16), 0, dp(12), 0);
+            rule.setBackground(AppUi.shape(context, AppUi.SURFACE, 0, 18));
+            rule.addView(AppUi.text(context, "功率爆闪", 15, AppUi.TEXT), new LinearLayout.LayoutParams(0, dp(58), 1));
+            rule.addView(new UiIconView(context, "chevron", AppUi.MUTED), new LinearLayout.LayoutParams(dp(26), dp(26)));
+            rule.setOnClickListener(v -> { if (!busy) { dismiss(); actions.openPowerPeak(); } });
+            AppMotion.pressFeedback(rule);
+            LinearLayout.LayoutParams ruleLp = full(58);
+            ruleLp.topMargin = dp(22);
+            body.addView(rule, ruleLp);
+        }
         scroll.addView(body);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        message = text("调整后点击应用。", 11, 0xFF93A5BE);
-        message.setPadding(0, dp(8), 0, dp(9));
+        message = AppUi.text(context, "设置仅本次开机有效", 11, AppUi.MUTED);
+        message.setGravity(Gravity.CENTER);
+        message.setPadding(0, dp(8), 0, dp(12));
         root.addView(message);
-        apply = button("应用设置", true);
-        root.addView(apply, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        apply = AppUi.button(context, "应用设置", true);
+        root.addView(apply, full(52));
         apply.setOnClickListener(v -> { if (!busy) sendBase(); });
-        TextView defaults = text("恢复默认", 12, 0xFF8FACD1);
+        defaults = AppUi.text(context, "恢复默认", 13, AppUi.MUTED);
         defaults.setGravity(Gravity.CENTER);
-        defaults.setMinHeight(dp(48));
-        root.addView(defaults);
+        root.addView(defaults, full(48));
+        AppMotion.pressFeedback(defaults);
         defaults.setOnClickListener(v -> {
             if (busy) return;
             LightingProtocol.State value = LightingProtocol.defaultState(zone);
@@ -110,23 +123,27 @@ final class LightingEditorDialog extends Dialog {
     }
 
     @Override public void show() {
-        super.show();
         Window window = getWindow();
+        if (window != null) window.setWindowAnimations(R.style.AppPageDialogAnimation);
+        super.show();
+        window = getWindow();
         if (window != null) {
-            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            int width = Math.min(getContext().getResources().getDisplayMetrics().widthPixels - dp(24), dp(480));
-            int height = Math.min(getContext().getResources().getDisplayMetrics().heightPixels - dp(70), dp(820));
-            window.setLayout(width, height);
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            window.setStatusBarColor(AppUi.BG);
+            window.setNavigationBarColor(AppUi.BG);
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
     }
 
     private void refreshSelection() {
-        for (int i = 0; i < modeChips.length; i++) {
-            boolean selected = i == baseMode;
-            modeChips[i].setTextColor(selected ? 0xFFF7E9FF : 0xFFAFBDD2);
-            modeChips[i].setBackground(LightingColorPanel.background(selected ? 0xFF513066 : 0xFF182131,
-                    selected ? 0xFFD193E8 : 0xFF2B3A51, dp(13)));
+        for (int i = 0; i < modes.length; i++) {
+            boolean selected = baseMode == i;
+            boolean changed = modes[i].isSelected() != selected;
+            modes[i].setTextColor(selected ? AppUi.INK : AppUi.MUTED);
+            modes[i].setBackground(AppUi.shape(getContext(), selected ? AppUi.ACCENT : AppUi.SURFACE, 0, 14));
+            modes[i].setSelected(selected);
+            if (changed && modes[i].isLaidOut()) AppMotion.selectionFeedback(modes[i]);
         }
     }
 
@@ -141,50 +158,30 @@ final class LightingEditorDialog extends Dialog {
                         LightingProtocol.State state = settings.state(zone);
                         baseMode = state.mode;
                         colors.setColor(state.rgb());
-                        message.setText("已应用。");
+                        message.setText("已应用");
                         refreshSelection();
                     }));
         } catch (IllegalArgumentException error) { message.setText(error.getMessage()); }
     }
 
+    private void fail(Throwable error) {
+        while (error.getCause() != null) error = error.getCause();
+        message.setText("未确认：" + (error.getMessage() == null ? "连接失败" : error.getMessage()));
+    }
+
     private void setBusy(boolean value) {
         busy = value;
         setCancelable(!value);
+        colors.setEnabled(!value);
+        defaults.setEnabled(!value);
         apply.setEnabled(!value);
-        apply.setAlpha(value ? .45f : 1);
-        if (value) message.setText("正在应用…");
+        apply.setAlpha(value ? .45f : 1f);
+        apply.setText(value ? "正在应用…" : "应用设置");
+        if (value) message.setText("等待车辆回执");
     }
 
-    private void fail(Throwable error) {
-        while (error.getCause() != null) error = error.getCause();
-        message.setText("设置未确认：" + (error.getMessage() == null ? "连接失败" : error.getMessage()));
+    private LinearLayout.LayoutParams full(int height) {
+        return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height < 0 ? height : dp(height));
     }
-
-    private LinearLayout column() {
-        LinearLayout layout = new LinearLayout(getContext());
-        layout.setOrientation(LinearLayout.VERTICAL);
-        return layout;
-    }
-
-    private TextView text(String value, int size, int color) {
-        TextView view = new TextView(getContext());
-        view.setText(value);
-        view.setTextSize(size);
-        view.setTextColor(color);
-        view.setGravity(Gravity.CENTER_VERTICAL);
-        return view;
-    }
-
-    private TextView button(String label, boolean accent) {
-        TextView view = text(label, 14, accent ? 0xFFFDEEFF : 0xFFC0CEE1);
-        view.setGravity(Gravity.CENTER);
-        view.setTypeface(null, Typeface.BOLD);
-        view.setClickable(true);
-        view.setFocusable(true);
-        view.setBackground(LightingColorPanel.background(accent ? 0xFF793C92 : 0xFF1A2536,
-                accent ? 0xFFB578D0 : 0xFF34455E, dp(13)));
-        return view;
-    }
-
-    private int dp(float value) { return Math.round(value * getContext().getResources().getDisplayMetrics().density); }
+    private int dp(float value) { return AppUi.dp(getContext(), value); }
 }

@@ -1,10 +1,10 @@
 package com.reawork.tftpatcher;
 
-/** Exact embedded firmware identity; populated after the firmware verification run. */
+/** Exact embedded DIS v7 firmware identity. */
 final class PBreathFirmware {
-    static final String ASSET = "DIS_v601_v4_Lighting_BLE_v6_blueEncrypt.bin";
-    static final String SHA256 = "dff6cddcd99fffc85588f7da0577696a3fce3443e91b398f973227eb9182439e";
-    static final int SIZE = 392712;
+    static final String ASSET = "DIS_v601_v4_Lighting_BLE_v7_blueEncrypt.bin";
+    static final String SHA256 = "86c6906a5bc358d158902eb5a68ec6f907bdede15a8ec4c1679dd892b9a1691f";
+    static final int SIZE = 392968;
 
     private PBreathFirmware() {
     }

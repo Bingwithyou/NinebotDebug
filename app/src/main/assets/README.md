@@ -13,6 +13,7 @@ DIS_WMDLB25FKA0960_v601_time_voltage_v1_blueEncrypt.bin
 DIS_WMDLB25FKA0960_v601_time_voltage_v2_index33_blueEncrypt.bin
 DIS_WMDLB25FKA0960_v601_display_full_v4_time_voltage_v1_blueEncrypt.bin
 DIS_WMDLB25FKA0960_v601_display_full_v4_time_voltage_v2_index33_blueEncrypt.bin
+DIS_v601_v4_Lighting_BLE_v7_blueEncrypt.bin
 MZ3_30_original.bin
 MZ3_30_speed.bin
 FZ330_DIS_61358_stock.bin
@@ -104,6 +105,9 @@ also supports Android's system document picker. Recommended-firmware buttons
 still read the exact filenames above from this directory.
 
 The removed boot-animation packages are intentionally not included.
+
+The MZMIX2024 lighting button uses `DIS_v601_v4_Lighting_BLE_v7_blueEncrypt.bin`
+(392968 bytes), SHA-256 `86c6906a5bc358d158902eb5a68ec6f907bdede15a8ec4c1679dd892b9a1691f`.
 
 The `FZ330` profile is selected automatically for vehicle code `36DC`.
 Its two DIS assets are unchanged copies of the files supplied by 兵尐:

@@ -35,11 +35,11 @@ final class ColorWheelView extends View {
         density = getResources().getDisplayMetrics().density;
         edgePaint.setStyle(Paint.Style.STROKE);
         edgePaint.setStrokeWidth(dp(1f));
-        edgePaint.setColor(Color.rgb(78, 84, 98));
+        edgePaint.setColor(AppUi.BORDER);
 
         markerOuterPaint.setStyle(Paint.Style.STROKE);
         markerOuterPaint.setStrokeWidth(dp(4f));
-        markerOuterPaint.setColor(Color.BLACK);
+        markerOuterPaint.setColor(AppUi.BG);
 
         markerInnerPaint.setStyle(Paint.Style.STROKE);
         markerInnerPaint.setStrokeWidth(dp(2f));

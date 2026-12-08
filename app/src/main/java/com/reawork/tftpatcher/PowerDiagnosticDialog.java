@@ -2,9 +2,7 @@ package com.reawork.tftpatcher;
 
 import android.app.Dialog;
 import android.content.Context;
-import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -47,50 +45,61 @@ final class PowerDiagnosticDialog extends Dialog {
         super(context);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout root = column();
-        root.setPadding(dp(20), dp(18), dp(20), dp(16));
-        root.setBackground(LightingColorPanel.background(0xFF0D131E, 0xFF344057, dp(24)));
+        root.setPadding(dp(22), dp(10), dp(22), dp(18));
+        root.setBackgroundColor(AppUi.BG);
         LinearLayout titleRow = new LinearLayout(context);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = text("实时功率诊断", 21, 0xFFF2F6FF);
+        UiIconView back = new UiIconView(context, "back", AppUi.TEXT);
+        back.setContentDescription("返回车辆页面");
+        back.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        back.setOnClickListener(v -> dismiss());
+        titleRow.addView(back, new LinearLayout.LayoutParams(dp(44), dp(52)));
+        TextView title = text("功率诊断", 21, AppUi.TEXT);
         title.setTypeface(null, Typeface.BOLD);
-        titleRow.addView(title, new LinearLayout.LayoutParams(0, dp(48), 1));
-        TextView close = button("关闭");
-        titleRow.addView(close, new LinearLayout.LayoutParams(dp(58), dp(48)));
-        close.setOnClickListener(v -> dismiss());
+        title.setPadding(dp(8), 0, 0, 0);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.addView(title, new LinearLayout.LayoutParams(0, dp(52), 1));
         root.addView(titleRow);
         ScrollView scroll = new ScrollView(context);
+        scroll.setVerticalScrollBarEnabled(false);
         LinearLayout body = column();
-        TextView label = text("当前功率 raw · 未标定瓦数", 13, 0xFFA8BBD6);
-        label.setPadding(0, dp(12), 0, 0);
-        body.addView(label);
-        value = text("—", 46, 0xFFF2F6FF);
-        value.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        value.setPadding(0, dp(8), 0, dp(4));
-        body.addView(value);
-        state = text("尚未开始读取", 14, 0xFFFFCF84);
-        body.addView(state);
-        timing = text("", 12, 0xFF9CAEC6);
-        timing.setPadding(0, dp(12), 0, dp(12));
-        body.addView(timing);
+        body.setPadding(0, dp(24), 0, dp(20));
+        LinearLayout live = column();
+        live.setPadding(dp(22), dp(24), dp(22), dp(22));
+        live.setBackground(AppUi.shape(context, AppUi.SURFACE, 0, 22));
+        live.addView(text("当前 raw", 13, AppUi.MUTED));
+        value = text("—", 52, AppUi.ACCENT);
+        value.setTypeface(null, Typeface.BOLD);
+        value.setPadding(0, dp(12), 0, dp(12));
+        live.addView(value);
+        state = text("尚未开始", 13, AppUi.TEXT);
+        live.addView(state);
+        timing = text("", 11, AppUi.MUTED);
+        timing.setPadding(0, dp(10), 0, 0);
+        live.addView(timing);
+        body.addView(live);
+        TextView note = text("原始数值，未标定为瓦数。", 11, AppUi.MUTED);
+        note.setPadding(dp(2), dp(12), 0, dp(26));
+        body.addView(note);
         LinearLayout details = column();
         details.setVisibility(View.GONE);
-        TextView more = button("详细数据  ›");
-        body.addView(more, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        TextView more = button("详细数据");
+        body.addView(more, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
         more.setOnClickListener(v -> {
-            boolean open = details.getVisibility() != View.VISIBLE;
-            details.setVisibility(open ? View.VISIBLE : View.GONE);
-            more.setText(open ? "收起  ⌃" : "详细数据  ›");
+            boolean open = AppMotion.toggleExpansion(details);
+            more.setText(open ? "收起数据" : "详细数据");
         });
-        detail = text("车速字段：—\n功率 / 车速比值：—", 12, 0xFFB4C7E0);
+        detail = text("车速字段：—\n功率 / 车速比值：—", 13, AppUi.MUTED);
         detail.setTypeface(Typeface.MONOSPACE);
-        detail.setPadding(0, dp(16), 0, dp(8));
+        detail.setPadding(dp(16), dp(18), dp(16), dp(18));
+        detail.setLineSpacing(dp(8), 1f);
         detail.setTextIsSelectable(true);
         details.addView(detail);
         body.addView(details);
         scroll.addView(body);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        toggle = button("开始实时读取");
-        root.addView(toggle, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        toggle = AppUi.button(context, "开始读取", true);
+        root.addView(toggle, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
         setContentView(root);
         setCanceledOnTouchOutside(false);
         poller = new PowerDiagnosticPoller<>((action, delay) -> {
@@ -101,7 +110,7 @@ final class PowerDiagnosticDialog extends Dialog {
             @Override public void onError(Throwable error) { failed(error); }
             @Override public void onRunningChanged(boolean running) {
                 toggle.setText(running ? "暂停读取" : "继续读取");
-                if (!running) { value.setText("—"); state.setText("已暂停 · 显示上次数值"); renderDetail(true); }
+                if (!running) { value.setText("—"); state.setText("已暂停"); renderDetail(true); }
                 else state.setText("正在读取…");
                 renderAge();
             }
@@ -110,12 +119,15 @@ final class PowerDiagnosticDialog extends Dialog {
     }
 
     @Override public void show() {
-        super.show();
         Window window = getWindow();
+        if (window != null) window.setWindowAnimations(R.style.AppPageDialogAnimation);
+        super.show();
+        window = getWindow();
         if (window != null) {
-            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            window.setLayout(Math.min(getContext().getResources().getDisplayMetrics().widthPixels - dp(24), dp(500)),
-                    Math.min(getContext().getResources().getDisplayMetrics().heightPixels - dp(70), dp(820)));
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            window.setStatusBarColor(AppUi.BG);
+            window.setNavigationBarColor(AppUi.BG);
         }
         handler.post(ageRefresh);
     }
@@ -167,7 +179,7 @@ final class PowerDiagnosticDialog extends Dialog {
         timing.setText("上次回执 " + lastSuccessWall + (age < 0 ? "" : String.format(Locale.getDefault(), " · %.1f 秒前", age / 1000.0)));
         if (poller.isRunning() && age > 2500 && !latestFailed && latest != null) {
             value.setText("—");
-            state.setText("回执已过期 · 等待新的读取结果");
+            state.setText("等待更新");
             renderDetail(true);
         }
     }
@@ -180,6 +192,6 @@ final class PowerDiagnosticDialog extends Dialog {
 
     private LinearLayout column() { LinearLayout result = new LinearLayout(getContext()); result.setOrientation(LinearLayout.VERTICAL); return result; }
     private TextView text(String content, int size, int color) { TextView view = new TextView(getContext()); view.setText(content); view.setTextSize(size); view.setTextColor(color); return view; }
-    private TextView button(String content) { TextView view = text(content, 14, Color.WHITE); view.setGravity(Gravity.CENTER); view.setBackground(LightingColorPanel.background(0xFF25354E, 0xFF516B91, dp(12))); return view; }
+    private TextView button(String content) { return AppUi.button(getContext(), content, false); }
     private int dp(int value) { return Math.round(value * getContext().getResources().getDisplayMetrics().density); }
 }
