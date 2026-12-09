@@ -1,5 +1,6 @@
 package com.reawork.tftpatcher;
 
+import android.Manifest;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCallback;
@@ -8,6 +9,7 @@ import android.bluetooth.BluetoothGattDescriptor;
 import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothProfile;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.os.Build;
 
 import java.nio.ByteBuffer;
@@ -1002,6 +1004,11 @@ final class VehicleBleClient {
         if (activeGatt == null) {
             return;
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                && context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
         boolean priorityRequested = false;
         if (Build.VERSION.SDK_INT >= 21) {
             try {
@@ -1039,11 +1046,17 @@ final class VehicleBleClient {
 
     private void restoreBalancedConnectionPriority() {
         BluetoothGatt activeGatt = gatt;
-        if (activeGatt != null && Build.VERSION.SDK_INT >= 21) {
-            try {
-                activeGatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED);
-            } catch (Exception ignored) {
-            }
+        if (activeGatt == null || Build.VERSION.SDK_INT < 21) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                && context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        try {
+            activeGatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED);
+        } catch (Exception ignored) {
         }
     }
 
