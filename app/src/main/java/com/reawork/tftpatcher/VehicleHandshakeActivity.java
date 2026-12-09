@@ -98,6 +98,16 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private static final String MZ3_30_SPEED_TOGGLE_SHA256 =
             "2525ee29e400560ed312f5c793b0e392b3385cfd13959441069f72be44a22919";
     private static final int MZ3_30_SPEED_TOGGLE_ENCRYPTED_SIZE = 418160;
+    private static final String MZ3_30_TFT_STOCK_ASSET =
+            "MZ3_30_TFT_v607_stock.bin";
+    private static final String MZ3_30_TFT_STOCK_SHA256 =
+            "3b5a729d2f7977b278bd0588fa9f93934cd593255ccc00df68ff369f127c4034";
+    private static final int MZ3_30_TFT_STOCK_ENCRYPTED_SIZE = 4019008;
+    private static final String MZ3_30_TFT_EGG_ASSET =
+            "MZ3_30_TFT_v607_egg.bin";
+    private static final String MZ3_30_TFT_EGG_SHA256 =
+            "7f2810f16761186f21523a213d3c5a3bdf3430c1408f0dd57ff5a4ada0223d93";
+    private static final int MZ3_30_TFT_EGG_ENCRYPTED_SIZE = 3891272;
     private static final String FZ330_DIS_STOCK_ASSET =
             "FZ330_DIS_61358_stock.bin";
     private static final String FZ330_DIS_STOCK_SHA256 =
@@ -199,6 +209,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private Button disStockButton;
     private Button disSpeedButton;
     private Button disMz3ToggleButton;
+    private Button tftMz3EggButton;
     private Button disF2zRescueButton;
     private TextView thirdPartyNoticeView;
     private Button disUnlockVoltageButton;
@@ -487,6 +498,14 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         disMz3ToggleButton.setEnabled(false);
         disMz3ToggleButton.setOnClickListener(v -> confirmDisMz3ToggleOta());
         addOperation(advanced, disMz3ToggleButton, 0);
+        tftMz3EggButton = createOperationButton(
+                "TFT · MZ3 30\n彩蛋功能固件 · v607（车机菜单开关）",
+                R.drawable.ic_display_tile
+        );
+        tftMz3EggButton.setVisibility(View.GONE);
+        tftMz3EggButton.setEnabled(false);
+        tftMz3EggButton.setOnClickListener(v -> confirmTftMz3EggOta());
+        addOperation(advanced, tftMz3EggButton, 0);
         disF2zRescueButton = createOperationButton("F2z 110 兼容恢复");
         disF2zRescueButton.setVisibility(View.GONE);
         disF2zRescueButton.setOnClickListener(v -> confirmF2zRescueOta());
@@ -833,6 +852,17 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                             && !lightCommandInProgress
             );
         }
+        if (tftMz3EggButton != null) {
+            tftMz3EggButton.setVisibility(
+                    isMz3Profile() ? View.VISIBLE : View.GONE
+            );
+            tftMz3EggButton.setEnabled(
+                    isMz3Profile()
+                            && client.isAuthenticated()
+                            && !otaInProgress
+                            && !lightCommandInProgress
+            );
+        }
         if (disStockButton != null) {
             disStockButton.setText(hasDis
                     ? "DIS · " + operationProfile + "\n恢复原厂固件"
@@ -848,6 +878,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             tftStockButton.setText(hasTft
                     ? isF2z110Profile()
                     ? "TFT · 彩屏仪表\n写入临时固件 · v342"
+                    : isMz3Profile()
+                    ? "TFT · 彩屏仪表\n恢复原厂固件 · v607"
                     : "TFT · 彩屏仪表\n恢复原厂固件 · v341"
                     : "TFT · 彩屏仪表\n暂无固件");
         }
@@ -1112,7 +1144,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private boolean hasTftFirmwareForSelection() {
-        return isMzMixProfile() || isF2z110Profile();
+        return isMzMixProfile() || isF2z110Profile() || isMz3Profile();
     }
 
     private boolean hasDisFirmwareForSelection() {
@@ -1122,6 +1154,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private String tftAssetForSelection() {
         if (isF2z110Profile()) {
             return F2Z_110_TFT_ASSET;
+        }
+        if (isMz3Profile()) {
+            return MZ3_30_TFT_STOCK_ASSET;
         }
         if (isMzMixProfile()) {
             return TFT_STOCK_ASSET;
@@ -1133,6 +1168,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (isF2z110Profile()) {
             return F2Z_110_TFT_SHA256;
         }
+        if (isMz3Profile()) {
+            return MZ3_30_TFT_STOCK_SHA256;
+        }
         if (isMzMixProfile()) {
             return TFT_STOCK_SHA256;
         }
@@ -1142,6 +1180,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private int tftEncryptedSizeForSelection() {
         if (isF2z110Profile()) {
             return F2Z_110_TFT_ENCRYPTED_SIZE;
+        }
+        if (isMz3Profile()) {
+            return MZ3_30_TFT_STOCK_ENCRYPTED_SIZE;
         }
         if (isMzMixProfile()) {
             return TFT_ENCRYPTED_SIZE;
@@ -2278,11 +2319,65 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 .show();
     }
 
+    private void confirmTftMz3EggOta() {
+        if (!isMz3Profile()) {
+            status("MZ3 30 彩蛋功能 TFT 固件仅用于 MZ3 30。");
+            return;
+        }
+        if (!client.isAuthenticated()) {
+            status("请先完成车辆认证。");
+            return;
+        }
+        if (otaInProgress) {
+            status("已有固件操作正在执行。");
+            return;
+        }
+        String message = "目标：MZ3 30 TFT 显示屏（v607 / v2.5.15）\n\n"
+                + "在车机「设置」菜单第 3 项新增「彩蛋功能」开关，与 DIS[0xFE] 双向实时同步；\n"
+                + "请先刷入配套的 MZ3 30 可控速度显示 DIS 固件，否则开关不会生效。\n"
+                + "本包为 3 分区安全更新（不修改 Recovery），推荐使用 Wi-Fi 高速写入。";
+        new AppDialog.Builder(this)
+                .setTitle("确认写入 MZ3 30 彩蛋功能 TFT 固件")
+                .setMessage(message)
+                .setPositiveButton(
+                        "Wi-Fi 高速写入（推荐）",
+                        (dialog, which) -> showFinalFirmwareConfirmation(
+                                "MZ3 30 TFT 彩蛋功能固件（Wi-Fi 高速）",
+                                () -> executeTftOta(
+                                        MZ3_30_TFT_EGG_ASSET,
+                                        MZ3_30_TFT_EGG_SHA256,
+                                        "MZ3 30 TFT 彩蛋功能固件 v607",
+                                        MZ3_30_TFT_EGG_ENCRYPTED_SIZE,
+                                        true
+                                )
+                        )
+                )
+                .setNeutralButton(
+                        "蓝牙兼容写入",
+                        (dialog, which) -> showFinalFirmwareConfirmation(
+                                "MZ3 30 TFT 彩蛋功能固件（蓝牙）",
+                                () -> executeTftOta(
+                                        MZ3_30_TFT_EGG_ASSET,
+                                        MZ3_30_TFT_EGG_SHA256,
+                                        "MZ3 30 TFT 彩蛋功能固件 v607",
+                                        MZ3_30_TFT_EGG_ENCRYPTED_SIZE,
+                                        false
+                                )
+                        )
+                )
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     private void executeTftOta(boolean preferWifi) {
         executeTftOta(
                 tftAssetForSelection(),
                 tftSha256ForSelection(),
-                isF2z110Profile() ? "F2z 110 TFT v342 临时固件" : "TFT 原厂固件",
+                isF2z110Profile()
+                        ? "F2z 110 TFT v342 临时固件"
+                        : isMz3Profile()
+                        ? "MZ3 30 TFT v607 原厂固件"
+                        : "TFT 原厂固件",
                 tftEncryptedSizeForSelection(),
                 preferWifi
         );
@@ -2646,6 +2741,15 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                             && !lightCommandInProgress
             );
         }
+        if (tftMz3EggButton != null) {
+            tftMz3EggButton.setEnabled(
+                    connected
+                            && client.isAuthenticated()
+                            && isMz3Profile()
+                            && !otaInProgress
+                            && !lightCommandInProgress
+            );
+        }
         disUnlockVoltageButton.setEnabled(
                 connected && client.isAuthenticated() && !otaInProgress && !lightCommandInProgress
         );
@@ -2690,6 +2794,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             disF2zRescueButton.setEnabled(false);
             if (disMz3ToggleButton != null) {
                 disMz3ToggleButton.setEnabled(false);
+            }
+            if (tftMz3EggButton != null) {
+                tftMz3EggButton.setEnabled(false);
             }
             disUnlockVoltageButton.setEnabled(false);
             disStockVoltageButton.setEnabled(false);
