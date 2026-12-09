@@ -666,8 +666,12 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         item.setGravity(Gravity.CENTER);
         item.addView(new UiIconView(this, icon, AppUi.MUTED), new LinearLayout.LayoutParams(dp(23), dp(23)));
         TextView name = AppUi.text(this, label, 10, AppUi.MUTED);
+        name.setGravity(Gravity.CENTER);
         name.setPadding(0, dp(4), 0, 0);
-        item.addView(name);
+        item.addView(name, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
         item.setContentDescription(label);
         AppMotion.pressFeedback(item);
         return item;
