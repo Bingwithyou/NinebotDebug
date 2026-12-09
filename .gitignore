@@ -26,6 +26,9 @@ app/src/main/assets/*.bin
 !app/src/main/assets/DIS_WMDLB25FKA0960_v601_display_full_v4_time_voltage_v2_index33_blueEncrypt.bin
 !app/src/main/assets/MZ3_30_original.bin
 !app/src/main/assets/MZ3_30_speed.bin
+!app/src/main/assets/MZ3_30_speed_toggle.bin
+!app/src/main/assets/MZ3_30_TFT_v607_stock.bin
+!app/src/main/assets/MZ3_30_TFT_v607_egg.bin
 !app/src/main/assets/MMAX2_110P_stock.bin
 !app/src/main/assets/MMAX2_110P_speed.bin
 !app/src/main/assets/MZMIX25_stock.bin

@@ -11,6 +11,7 @@ import android.bluetooth.le.ScanSettings;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -25,6 +26,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.ImageView;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -39,6 +41,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -90,6 +93,21 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private static final String MZ3_30_SPEED_SHA256 =
             "120cae28f60ea52fcf0f595800867916f84127822aebfc741eb09438649a6d24";
     private static final int MZ3_30_ENCRYPTED_SIZE = 418104;
+    private static final String MZ3_30_SPEED_TOGGLE_ASSET =
+            "MZ3_30_speed_toggle.bin";
+    private static final String MZ3_30_SPEED_TOGGLE_SHA256 =
+            "2525ee29e400560ed312f5c793b0e392b3385cfd13959441069f72be44a22919";
+    private static final int MZ3_30_SPEED_TOGGLE_ENCRYPTED_SIZE = 418160;
+    private static final String MZ3_30_TFT_STOCK_ASSET =
+            "MZ3_30_TFT_v607_stock.bin";
+    private static final String MZ3_30_TFT_STOCK_SHA256 =
+            "3b5a729d2f7977b278bd0588fa9f93934cd593255ccc00df68ff369f127c4034";
+    private static final int MZ3_30_TFT_STOCK_ENCRYPTED_SIZE = 4019008;
+    private static final String MZ3_30_TFT_EGG_ASSET =
+            "MZ3_30_TFT_v607_egg.bin";
+    private static final String MZ3_30_TFT_EGG_SHA256 =
+            "7f2810f16761186f21523a213d3c5a3bdf3430c1408f0dd57ff5a4ada0223d93";
+    private static final int MZ3_30_TFT_EGG_ENCRYPTED_SIZE = 3891272;
     private static final String FZ330_DIS_STOCK_ASSET =
             "FZ330_DIS_61358_stock.bin";
     private static final String FZ330_DIS_STOCK_SHA256 =
@@ -159,6 +177,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
 
     private BluetoothAdapter adapter;
     private VehicleBleClient client;
+    private final TftWifiOtaClient tftWifiOtaClient = new TftWifiOtaClient();
     private PairingKeyStore keyStore;
     private Button scanButton;
     private Button unfilteredScanButton;
@@ -171,6 +190,11 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private long powerPeakOpenEpoch;
     private Button pBreathFirmwareButton;
     private LinearLayout lightingSection;
+    private LinearLayout mz3SpeedSection;
+    private CheckBox mz3SpeedUnlockCheck;
+    private TextView mz3SpeedStatusView;
+    private boolean mz3SpeedCheckProgrammatic;
+    private boolean mz3SpeedLastUnlocked;
     private LinearLayout firmwareSelector;
     private TextView firmwareDropdown;
     private TextView homeModelView;
@@ -184,6 +208,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private boolean pageAnimating;
     private Button disStockButton;
     private Button disSpeedButton;
+    private Button disMz3ToggleButton;
+    private Button tftMz3EggButton;
     private Button disF2zRescueButton;
     private TextView thirdPartyNoticeView;
     private Button disUnlockVoltageButton;
@@ -212,6 +238,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private boolean activeScanUnfiltered;
     private boolean pairingInProgress;
     private boolean otaInProgress;
+    private boolean wifiOtaInProgress;
     private boolean lightCommandInProgress;
     private long otaProgressStartedAtMs;
     private long otaProgressLastAtMs;
@@ -391,6 +418,45 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         TextView hint = AppUi.text(this, "连接并认证后可调整灯光", 12, AppUi.MUTED);
         hint.setPadding(dp(2), dp(14), 0, 0);
         lightingSection.addView(hint);
+
+        mz3SpeedSection = AppUi.column(this);
+        mz3SpeedSection.setVisibility(View.GONE);
+        mz3SpeedSection.addView(createSectionLabel("MZ3 30 速度显示"));
+        LinearLayout mz3Card = AppUi.card(this);
+        mz3Card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        mz3SpeedUnlockCheck = new CheckBox(this);
+        mz3SpeedUnlockCheck.setText("解锁实际速度显示");
+        mz3SpeedUnlockCheck.setTextColor(AppUi.TEXT);
+        mz3SpeedUnlockCheck.setTextSize(15);
+        mz3SpeedUnlockCheck.setTypeface(null, Typeface.BOLD);
+        mz3SpeedUnlockCheck.setButtonTintList(new ColorStateList(
+                new int[][]{
+                        new int[]{android.R.attr.state_checked},
+                        new int[]{}
+                },
+                new int[]{AppUi.ACCENT, AppUi.MUTED}
+        ));
+        mz3SpeedUnlockCheck.setEnabled(false);
+        mz3SpeedUnlockCheck.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (mz3SpeedCheckProgrammatic) return;
+            applyMz3SpeedUnlock(isChecked);
+        });
+        mz3Card.addView(mz3SpeedUnlockCheck, new LinearLayout.LayoutParams(-1, -2));
+        mz3SpeedStatusView = AppUi.text(this, "连接 MZ3 30 后将自动读取当前速度显示状态（点击刷新）", 12, AppUi.MUTED);
+        mz3SpeedStatusView.setPadding(dp(4), dp(8), 0, 0);
+        mz3SpeedStatusView.setOnClickListener(v -> refreshMz3SpeedUnlockState());
+        mz3Card.addView(mz3SpeedStatusView);
+        TextView mz3WarnView = AppUi.text(
+                this,
+                "提示：必须使用 可控速度显示固件 选项才生效，使用其他固件可能会导致未知后果",
+                12,
+                AppUi.ACCENT
+        );
+        mz3WarnView.setPadding(dp(4), dp(8), 0, 0);
+        mz3Card.addView(mz3WarnView);
+        mz3SpeedSection.addView(mz3Card);
+        root.addView(mz3SpeedSection);
+
         renderConnectionPill(false, false);
     }
 
@@ -427,6 +493,19 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         disSpeedButton.setEnabled(false);
         disSpeedButton.setOnClickListener(v -> confirmDisSpeedOta());
         addOperation(advanced, disSpeedButton, 0);
+        disMz3ToggleButton = createOperationButton("DIS · MZ3 30\n可控速度显示固件（默认不解锁）");
+        disMz3ToggleButton.setVisibility(View.GONE);
+        disMz3ToggleButton.setEnabled(false);
+        disMz3ToggleButton.setOnClickListener(v -> confirmDisMz3ToggleOta());
+        addOperation(advanced, disMz3ToggleButton, 0);
+        tftMz3EggButton = createOperationButton(
+                "TFT · MZ3 30\n彩蛋功能固件 · v607（车机菜单开关）",
+                R.drawable.ic_display_tile
+        );
+        tftMz3EggButton.setVisibility(View.GONE);
+        tftMz3EggButton.setEnabled(false);
+        tftMz3EggButton.setOnClickListener(v -> confirmTftMz3EggOta());
+        addOperation(advanced, tftMz3EggButton, 0);
         disF2zRescueButton = createOperationButton("F2z 110 兼容恢复");
         disF2zRescueButton.setVisibility(View.GONE);
         disF2zRescueButton.setOnClickListener(v -> confirmF2zRescueOta());
@@ -450,14 +529,14 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         customFirmwareInfo.setPadding(0, 0, 0, dp(14));
         custom.addView(customFirmwareInfo);
         selectDisFirmwareButton = createActionButton("选择 DIS", false);
-        selectDisFirmwareButton.setEnabled(false);
+        selectDisFirmwareButton.setEnabled(true);
         selectDisFirmwareButton.setOnClickListener(v -> chooseFirmwareFile(false));
         writeSelectedDisButton = createActionButton("写入 DIS", true);
         writeSelectedDisButton.setEnabled(false);
         writeSelectedDisButton.setOnClickListener(v -> confirmSelectedFirmwareOta(false));
         addTwoColumnActions(custom, selectDisFirmwareButton, writeSelectedDisButton, 10);
         selectTftFirmwareButton = createActionButton("选择 TFT", false);
-        selectTftFirmwareButton.setEnabled(false);
+        selectTftFirmwareButton.setEnabled(true);
         selectTftFirmwareButton.setOnClickListener(v -> chooseFirmwareFile(true));
         writeSelectedTftButton = createActionButton("写入 TFT", true);
         writeSelectedTftButton.setEnabled(false);
@@ -587,8 +666,12 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         item.setGravity(Gravity.CENTER);
         item.addView(new UiIconView(this, icon, AppUi.MUTED), new LinearLayout.LayoutParams(dp(23), dp(23)));
         TextView name = AppUi.text(this, label, 10, AppUi.MUTED);
+        name.setGravity(Gravity.CENTER);
         name.setPadding(0, dp(4), 0, 0);
-        item.addView(name);
+        item.addView(name, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
         item.setContentDescription(label);
         AppMotion.pressFeedback(item);
         return item;
@@ -762,6 +845,28 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                             && !lightCommandInProgress
             );
         }
+        if (disMz3ToggleButton != null) {
+            disMz3ToggleButton.setVisibility(
+                    isMz3Profile() ? View.VISIBLE : View.GONE
+            );
+            disMz3ToggleButton.setEnabled(
+                    isMz3Profile()
+                            && client.isAuthenticated()
+                            && !otaInProgress
+                            && !lightCommandInProgress
+            );
+        }
+        if (tftMz3EggButton != null) {
+            tftMz3EggButton.setVisibility(
+                    isMz3Profile() ? View.VISIBLE : View.GONE
+            );
+            tftMz3EggButton.setEnabled(
+                    isMz3Profile()
+                            && client.isAuthenticated()
+                            && !otaInProgress
+                            && !lightCommandInProgress
+            );
+        }
         if (disStockButton != null) {
             disStockButton.setText(hasDis
                     ? "DIS · " + operationProfile + "\n恢复原厂固件"
@@ -777,6 +882,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             tftStockButton.setText(hasTft
                     ? isF2z110Profile()
                     ? "TFT · 彩屏仪表\n写入临时固件 · v342"
+                    : isMz3Profile()
+                    ? "TFT · 彩屏仪表\n恢复原厂固件 · v607"
                     : "TFT · 彩屏仪表\n恢复原厂固件 · v341"
                     : "TFT · 彩屏仪表\n暂无固件");
         }
@@ -1041,7 +1148,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private boolean hasTftFirmwareForSelection() {
-        return isMzMixProfile() || isF2z110Profile();
+        return isMzMixProfile() || isF2z110Profile() || isMz3Profile();
     }
 
     private boolean hasDisFirmwareForSelection() {
@@ -1051,6 +1158,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private String tftAssetForSelection() {
         if (isF2z110Profile()) {
             return F2Z_110_TFT_ASSET;
+        }
+        if (isMz3Profile()) {
+            return MZ3_30_TFT_STOCK_ASSET;
         }
         if (isMzMixProfile()) {
             return TFT_STOCK_ASSET;
@@ -1062,6 +1172,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (isF2z110Profile()) {
             return F2Z_110_TFT_SHA256;
         }
+        if (isMz3Profile()) {
+            return MZ3_30_TFT_STOCK_SHA256;
+        }
         if (isMzMixProfile()) {
             return TFT_STOCK_SHA256;
         }
@@ -1071,6 +1184,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private int tftEncryptedSizeForSelection() {
         if (isF2z110Profile()) {
             return F2Z_110_TFT_ENCRYPTED_SIZE;
+        }
+        if (isMz3Profile()) {
+            return MZ3_30_TFT_STOCK_ENCRYPTED_SIZE;
         }
         if (isMzMixProfile()) {
             return TFT_ENCRYPTED_SIZE;
@@ -1360,6 +1476,42 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             return;
         }
         String target = tft ? "TFT 显示屏" : "DIS 仪表控制器";
+        if (tft) {
+            new AppDialog.Builder(this)
+                    .setTitle("确认写入 TFT 固件")
+                    .setMessage(
+                            "目标：" + target
+                                    + "\n文件：" + name
+                                    + "\n大小：" + String.format(Locale.US, "%,d", firmware.length) + " B"
+                                    + "\n\nWi-Fi 高速模式走车机官方 P2P 热点 TCP（16868 端口，128 包窗口），约 10～30 秒完成；无 Wi-Fi 车型可选蓝牙兼容模式。"
+                                    + "\n写入期间保持车辆上电，不要锁车。"
+                    )
+                    .setPositiveButton(
+                            "Wi-Fi 高速写入（推荐）",
+                            (dialog, which) -> showFinalFirmwareConfirmation(
+                                    "TFT 显示屏（Wi-Fi 高速）",
+                                    () -> {
+                                        otaInProgress = true;
+                                        updateConnectionUi(true);
+                                        startTftWifiOta(firmware, "TFT 固件");
+                                    }
+                            )
+                    )
+                    .setNeutralButton(
+                            "蓝牙兼容写入",
+                            (dialog, which) -> showFinalFirmwareConfirmation(
+                                    "TFT 显示屏（蓝牙）",
+                                    () -> {
+                                        otaInProgress = true;
+                                        updateConnectionUi(true);
+                                        startTftOta(firmware, "TFT 固件");
+                                    }
+                            )
+                    )
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
         new AppDialog.Builder(this)
                 .setTitle("确认写入固件")
                 .setMessage(
@@ -1374,11 +1526,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                                 () -> {
                                     otaInProgress = true;
                                     updateConnectionUi(true);
-                                    if (tft) {
-                                        startTftOta(firmware, "TFT 固件");
-                                    } else {
-                                        startDisOta(firmware, "DIS 固件");
-                                    }
+                                    startDisOta(firmware, "DIS 固件");
                                 }
                         )
                 )
@@ -1423,6 +1571,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 return "FZ330 DIS 61358 原厂";
             case FZ330_DIS_SPEED_SHA256:
                 return "FZ330 DIS 61358 解速 v4";
+            case MZ3_30_SPEED_TOGGLE_SHA256:
+                return "MZ3 30 可控速度显示固件";
             case "7b1fe3e991e46bd17ae0f5bfd817efcaa00b94a4c895b58752c1e3742321e6f5":
                 return "DIS 原厂 v601";
             case "896707acff852ba2c8902ad6c9b424690130e72b3b2f5094ea0f0b3939b99973":
@@ -1611,6 +1761,172 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 )
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    private void confirmDisMz3ToggleOta() {
+        if (!isMz3Profile()) {
+            status("可控速度显示固件仅用于 MZ3 30。");
+            return;
+        }
+        if (!client.isAuthenticated()) {
+            status("请先完成车辆认证。");
+            return;
+        }
+        if (otaInProgress) {
+            status("已有固件操作正在执行。");
+            return;
+        }
+        String message = "目标：MZ3 30 DIS 仪表控制器\n\n"
+                + "这份固件可以在 NinebotDebug App 里实时调整是否解锁速度显示限制，默认不解锁。\n"
+                + "切换状态写入仪表非易失存储，掉电保持；随时可通过本页勾选框开启或恢复原厂 25 km/h 表显。\n\n"
+                + "写入期间保持车辆上电，不要锁车或断开蓝牙。";
+        new AppDialog.Builder(this)
+                .setTitle("确认写入 MZ3 30 可控速度显示固件")
+                .setMessage(message)
+                .setPositiveButton(
+                        "继续",
+                        (dialog, which) -> showFinalFirmwareConfirmation(
+                                "DIS 仪表控制器",
+                                () -> loadAndStartDisOta(
+                                        MZ3_30_SPEED_TOGGLE_ASSET,
+                                        MZ3_30_SPEED_TOGGLE_SHA256,
+                                        "MZ3 30 可控速度显示固件",
+                                        MZ3_30_SPEED_TOGGLE_ENCRYPTED_SIZE
+                                )
+                        )
+                )
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private boolean isConnectedMz3Vehicle() {
+        if (!client.isAuthenticated() || currentIdentity == null) {
+            return false;
+        }
+        String serial = currentIdentity.serial;
+        if (serial == null || serial.length() < 4) {
+            return false;
+        }
+        String code = serial.substring(0, 4).toUpperCase(Locale.US);
+        return "4LDA".equals(code) || "4LDB".equals(code);
+    }
+
+    private void updateMz3SpeedSectionUi(boolean authenticated) {
+        if (mz3SpeedSection == null || mz3SpeedUnlockCheck == null) {
+            return;
+        }
+        boolean show = authenticated && isConnectedMz3Vehicle();
+        mz3SpeedSection.setVisibility(show ? View.VISIBLE : View.GONE);
+        mz3SpeedUnlockCheck.setEnabled(show && !otaInProgress && !lightCommandInProgress);
+        if (!show) {
+            mz3SpeedLastUnlocked = false;
+            setMz3SpeedCheckSilently(false);
+            if (mz3SpeedStatusView != null) {
+                mz3SpeedStatusView.setText("连接 MZ3 30 后将自动读取当前速度显示状态（点击刷新）");
+            }
+        }
+    }
+
+    private void setMz3SpeedCheckSilently(boolean checked) {
+        if (mz3SpeedUnlockCheck == null) {
+            return;
+        }
+        mz3SpeedCheckProgrammatic = true;
+        try {
+            mz3SpeedUnlockCheck.setChecked(checked);
+        } finally {
+            mz3SpeedCheckProgrammatic = false;
+        }
+    }
+
+    private void refreshMz3SpeedUnlockState() {
+        if (!client.isAuthenticated() || !isConnectedMz3Vehicle() || otaInProgress || lightCommandInProgress) {
+            return;
+        }
+        lightCommandInProgress = true;
+        updateConnectionUi(true);
+        if (mz3SpeedStatusView != null) {
+            mz3SpeedStatusView.setText("正在读取 DIS[0xFE] 当前状态…");
+        }
+        client.readMz3SpeedUnlock().whenComplete((state, error) -> runOnUiThread(() -> {
+            lightCommandInProgress = false;
+            if (error != null) {
+                if (mz3SpeedStatusView != null) {
+                    mz3SpeedStatusView.setText("读取失败（点击重试）：" + safeMessage(error));
+                }
+                reportView.append("\n[MZ3 SPEED] read failed: " + safeMessage(error));
+            } else {
+                mz3SpeedLastUnlocked = state.unlocked;
+                setMz3SpeedCheckSilently(state.unlocked);
+                if (mz3SpeedStatusView != null) {
+                    mz3SpeedStatusView.setText(String.format(
+                            Locale.US,
+                            "当前状态：%s（DIS[0xFE]=0x%04X · 掉电保存，点击刷新）",
+                            state.unlocked ? "已解锁实际速度显示" : "默认不解锁（原厂 25 km/h 表显）",
+                            state.rawValue & 0xFFFF
+                    ));
+                }
+                reportView.append(String.format(
+                        Locale.US,
+                        "\n[MZ3 SPEED] read DIS[0xFE]=0x%04X unlocked=%s",
+                        state.rawValue & 0xFFFF,
+                        state.unlocked
+                ));
+            }
+            updateConnectionUi(client.isAuthenticated());
+        }));
+    }
+
+    private void applyMz3SpeedUnlock(boolean unlock) {
+        if (!client.isAuthenticated() || !isConnectedMz3Vehicle()) {
+            setMz3SpeedCheckSilently(mz3SpeedLastUnlocked);
+            return;
+        }
+        if (otaInProgress || lightCommandInProgress) {
+            setMz3SpeedCheckSilently(mz3SpeedLastUnlocked);
+            status("已有操作正在执行，请稍候。");
+            return;
+        }
+        lightCommandInProgress = true;
+        updateConnectionUi(true);
+        if (mz3SpeedStatusView != null) {
+            mz3SpeedStatusView.setText(unlock
+                    ? "正在写入 DIS[0xFE]=0x5A01（开启真实速度显示）…"
+                    : "正在写入 DIS[0xFE]=0x5A00（恢复原厂 25 km/h 表显）…");
+        }
+        client.setMz3SpeedUnlock(unlock).whenComplete((state, error) -> runOnUiThread(() -> {
+            lightCommandInProgress = false;
+            if (error != null) {
+                setMz3SpeedCheckSilently(mz3SpeedLastUnlocked);
+                String msg = safeMessage(error);
+                if (mz3SpeedStatusView != null) {
+                    mz3SpeedStatusView.setText("切换失败（点击刷新）：" + msg);
+                }
+                status("MZ3 30 速度显示切换失败：" + msg);
+                reportView.append("\n[MZ3 SPEED] write failed: " + msg);
+            } else {
+                mz3SpeedLastUnlocked = state.unlocked;
+                setMz3SpeedCheckSilently(state.unlocked);
+                if (mz3SpeedStatusView != null) {
+                    mz3SpeedStatusView.setText(String.format(
+                            Locale.US,
+                            "当前状态：%s（DIS[0xFE]=0x%04X · 掉电保存，点击刷新）",
+                            state.unlocked ? "已解锁实际速度显示" : "默认不解锁（原厂 25 km/h 表显）",
+                            state.rawValue & 0xFFFF
+                    ));
+                }
+                status(state.unlocked
+                        ? "MZ3 30 已解锁实际速度显示（掉电保存）"
+                        : "MZ3 30 已恢复原厂 25 km/h 速度表显（掉电保存）");
+                reportView.append(String.format(
+                        Locale.US,
+                        "\n[MZ3 SPEED] set unlocked=%s confirmed DIS[0xFE]=0x%04X",
+                        state.unlocked,
+                        state.rawValue & 0xFFFF
+                ));
+            }
+            updateConnectionUi(client.isAuthenticated());
+        }));
     }
 
     private void confirmDisVoltageOta(boolean stock) {
@@ -1984,27 +2300,90 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             return;
         }
         String message = "目标：TFT 显示屏\n\n"
-                + "写入期间保持车辆上电，不要锁车或断开蓝牙。";
+                + "支持 Wi-Fi 的彩屏仪表推荐使用 Wi-Fi 高速写入；无 Wi-Fi 车型请选蓝牙兼容写入。\n"
+                + "写入期间保持车辆上电，不要锁车。";
         new AppDialog.Builder(this)
                 .setTitle("确认恢复固件")
                 .setMessage(message)
                 .setPositiveButton(
-                        "继续",
+                        "Wi-Fi 高速写入（推荐）",
                         (dialog, which) -> showFinalFirmwareConfirmation(
-                                "TFT 显示屏",
-                                this::executeTftOta
+                                "TFT 显示屏（Wi-Fi 高速）",
+                                () -> executeTftOta(true)
+                        )
+                )
+                .setNeutralButton(
+                        "蓝牙兼容写入",
+                        (dialog, which) -> showFinalFirmwareConfirmation(
+                                "TFT 显示屏（蓝牙）",
+                                () -> executeTftOta(false)
                         )
                 )
                 .setNegativeButton("取消", null)
                 .show();
     }
 
-    private void executeTftOta() {
+    private void confirmTftMz3EggOta() {
+        if (!isMz3Profile()) {
+            status("MZ3 30 彩蛋功能 TFT 固件仅用于 MZ3 30。");
+            return;
+        }
+        if (!client.isAuthenticated()) {
+            status("请先完成车辆认证。");
+            return;
+        }
+        if (otaInProgress) {
+            status("已有固件操作正在执行。");
+            return;
+        }
+        String message = "目标：MZ3 30 TFT 显示屏（v607 / v2.5.15）\n\n"
+                + "在车机「设置」菜单第 3 项新增「彩蛋功能」开关，与 DIS[0xFE] 双向实时同步；\n"
+                + "请先刷入配套的 MZ3 30 可控速度显示 DIS 固件，否则开关不会生效。\n"
+                + "本包为 3 分区安全更新（不修改 Recovery），推荐使用 Wi-Fi 高速写入。";
+        new AppDialog.Builder(this)
+                .setTitle("确认写入 MZ3 30 彩蛋功能 TFT 固件")
+                .setMessage(message)
+                .setPositiveButton(
+                        "Wi-Fi 高速写入（推荐）",
+                        (dialog, which) -> showFinalFirmwareConfirmation(
+                                "MZ3 30 TFT 彩蛋功能固件（Wi-Fi 高速）",
+                                () -> executeTftOta(
+                                        MZ3_30_TFT_EGG_ASSET,
+                                        MZ3_30_TFT_EGG_SHA256,
+                                        "MZ3 30 TFT 彩蛋功能固件 v607",
+                                        MZ3_30_TFT_EGG_ENCRYPTED_SIZE,
+                                        true
+                                )
+                        )
+                )
+                .setNeutralButton(
+                        "蓝牙兼容写入",
+                        (dialog, which) -> showFinalFirmwareConfirmation(
+                                "MZ3 30 TFT 彩蛋功能固件（蓝牙）",
+                                () -> executeTftOta(
+                                        MZ3_30_TFT_EGG_ASSET,
+                                        MZ3_30_TFT_EGG_SHA256,
+                                        "MZ3 30 TFT 彩蛋功能固件 v607",
+                                        MZ3_30_TFT_EGG_ENCRYPTED_SIZE,
+                                        false
+                                )
+                        )
+                )
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void executeTftOta(boolean preferWifi) {
         executeTftOta(
                 tftAssetForSelection(),
                 tftSha256ForSelection(),
-                isF2z110Profile() ? "F2z 110 TFT v342 临时固件" : "TFT 原厂固件",
-                tftEncryptedSizeForSelection()
+                isF2z110Profile()
+                        ? "F2z 110 TFT v342 临时固件"
+                        : isMz3Profile()
+                        ? "MZ3 30 TFT v607 原厂固件"
+                        : "TFT 原厂固件",
+                tftEncryptedSizeForSelection(),
+                preferWifi
         );
     }
 
@@ -2012,12 +2391,13 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             String asset,
             String expectedSha256,
             String kind,
-            int expectedSize
+            int expectedSize,
+            boolean preferWifi
     ) {
         otaInProgress = true;
         updateConnectionUi(true);
         status("正在读取并校验内置 " + kind + " 固件…");
-        reportView.append("\n\n[TFT OTA] loading " + kind);
+        reportView.append("\n\n[TFT OTA] loading " + kind + " mode=" + (preferWifi ? "wifi" : "ble"));
         new Thread(() -> {
             try {
                 byte[] firmware = readAsset(asset);
@@ -2030,11 +2410,105 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 if (!expectedSha256.equalsIgnoreCase(sha256)) {
                     throw new SecurityException("内置 TFT 固件 SHA-256 不匹配");
                 }
-                runOnUiThread(() -> startTftOta(firmware, kind));
+                runOnUiThread(() -> {
+                    if (preferWifi) {
+                        startTftWifiOta(firmware, kind);
+                    } else {
+                        startTftOta(firmware, kind);
+                    }
+                });
             } catch (Exception error) {
                 runOnUiThread(() -> finishTftOtaWithError(error));
             }
         }, "tft-ota-loader").start();
+    }
+
+    private void startTftWifiOta(byte[] firmware, String kind) {
+        wifiOtaInProgress = true;
+        showOtaProgress(kind + ".bin", firmware.length);
+        status("TFT Wi-Fi OTA：正在通过蓝牙读取车机热点信息（0xE3/0xEB/0xEF）…");
+        reportView.append(
+                "\n[TFT WIFI OTA] reading Wi-Fi credentials via BLE\n"
+                        + "kind=" + kind + "\n"
+                        + "size=" + firmware.length + "\n"
+                        + "target=0x23\n"
+                        + "transport=wifi-p2p-tcp:" + TftWifiOtaClient.TCP_PORT
+        );
+        client.readTftWifiInfo().whenComplete((wifiInfo, credError) -> runOnUiThread(() -> {
+            if (credError != null) {
+                finishTftWifiOtaWithFallback(firmware, kind, credError);
+                return;
+            }
+            status("已获取车机热点 " + wifiInfo.ssid + "，正在建立 Wi-Fi 高速通道…");
+            reportView.append(
+                    "\n[TFT WIFI OTA] ssid=" + wifiInfo.ssid
+                            + " ip=" + wifiInfo.ip + ":" + TftWifiOtaClient.TCP_PORT
+            );
+            tftWifiOtaClient.startWifiOta(
+                    this,
+                    wifiInfo,
+                    firmware,
+                    new VehicleBleClient.TftOtaListener() {
+                        @Override
+                        public void onStage(String message) {
+                            runOnUiThread(() -> {
+                                status(message);
+                                reportView.append("\n[TFT WIFI OTA] " + message);
+                            });
+                        }
+
+                        @Override
+                        public void onProgress(int percent, int packetIndex, int packetCount) {
+                            runOnUiThread(() -> {
+                                updateOtaProgress(
+                                        "TFT Wi-Fi OTA",
+                                        percent,
+                                        packetIndex,
+                                        packetCount
+                                );
+                                status(
+                                        "TFT Wi-Fi OTA " + percent + "%  ("
+                                                + packetIndex + "/" + packetCount + ")"
+                                );
+                            });
+                        }
+                    }
+            ).whenComplete((unused, wifiError) -> runOnUiThread(() -> {
+                if (wifiError == null) {
+                    wifiOtaInProgress = false;
+                    otaInProgress = false;
+                    updateConnectionUi(client.isAuthenticated());
+                    finishOtaProgress(true, "完成 · Wi-Fi 校验通过并已发送重启");
+                    status("TFT Wi-Fi 高速 OTA 完成，等待仪表重启刷写。");
+                    reportView.append("\n[TFT WIFI OTA] completed: " + kind);
+                } else {
+                    wifiOtaInProgress = false;
+                    finishTftWifiOtaWithFallback(firmware, kind, wifiError);
+                }
+            }));
+        }));
+    }
+
+    private void finishTftWifiOtaWithFallback(byte[] firmware, String kind, Throwable error) {
+        wifiOtaInProgress = false;
+        finishTftOtaWithError(error);
+        if (isFinishing() || isDestroyed() || !client.isAuthenticated()) {
+            return;
+        }
+        String message = safeMessage(error);
+        new AppDialog.Builder(this)
+                .setTitle("Wi-Fi 高速写入未完成")
+                .setMessage(
+                        "原因：" + message
+                                + "\n\n如果该车型不支持 Wi-Fi 热点或热点连接失败，可改用蓝牙兼容模式继续写入。"
+                )
+                .setPositiveButton("改用蓝牙写入", (dialog, which) -> {
+                    otaInProgress = true;
+                    updateConnectionUi(true);
+                    startTftOta(firmware, kind);
+                })
+                .setNegativeButton("关闭", null)
+                .show();
     }
 
     private void startTftOta(byte[] firmware, String kind) {
@@ -2170,6 +2644,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                     "\n\nAUTHENTICATION: OK\n[DIS OTA / ROLLBACK] READY"
                             + "\n[TFT OTA / ROLLBACK] READY"
             );
+            if (isConnectedMz3Vehicle() && selectedTftFirmware == null) {
+                refreshMz3SpeedUnlockState();
+            }
         });
     }
 
@@ -2178,9 +2655,13 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         runOnUiThread(() -> {
             if (powerDiagnosticDialog != null) powerDiagnosticDialog.connectionStopped(reason);
             if (powerPeakDialog != null) powerPeakDialog.connectionStopped(reason);
-            otaInProgress = false;
+            if (!wifiOtaInProgress) {
+                otaInProgress = false;
+            }
             updateConnectionUi(false);
-            status(reason);
+            if (!wifiOtaInProgress) {
+                status(reason);
+            }
         });
     }
 
@@ -2255,6 +2736,24 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                         && !otaInProgress
                         && !lightCommandInProgress
         );
+        if (disMz3ToggleButton != null) {
+            disMz3ToggleButton.setEnabled(
+                    connected
+                            && client.isAuthenticated()
+                            && isMz3Profile()
+                            && !otaInProgress
+                            && !lightCommandInProgress
+            );
+        }
+        if (tftMz3EggButton != null) {
+            tftMz3EggButton.setEnabled(
+                    connected
+                            && client.isAuthenticated()
+                            && isMz3Profile()
+                            && !otaInProgress
+                            && !lightCommandInProgress
+            );
+        }
         disUnlockVoltageButton.setEnabled(
                 connected && client.isAuthenticated() && !otaInProgress && !lightCommandInProgress
         );
@@ -2269,7 +2768,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                         && !lightCommandInProgress
         );
         selectDisFirmwareButton.setEnabled(
-                connected && client.isAuthenticated() && !otaInProgress && !lightCommandInProgress
+                !otaInProgress && !lightCommandInProgress
         );
         writeSelectedDisButton.setEnabled(
                 connected
@@ -2279,7 +2778,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                         && !lightCommandInProgress
         );
         selectTftFirmwareButton.setEnabled(
-                connected && client.isAuthenticated() && !otaInProgress && !lightCommandInProgress
+                !otaInProgress && !lightCommandInProgress
         );
         writeSelectedTftButton.setEnabled(
                 connected
@@ -2297,16 +2796,25 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             disStockButton.setEnabled(false);
             disSpeedButton.setEnabled(false);
             disF2zRescueButton.setEnabled(false);
+            if (disMz3ToggleButton != null) {
+                disMz3ToggleButton.setEnabled(false);
+            }
+            if (tftMz3EggButton != null) {
+                tftMz3EggButton.setEnabled(false);
+            }
             disUnlockVoltageButton.setEnabled(false);
             disStockVoltageButton.setEnabled(false);
             tftStockButton.setEnabled(false);
-            selectDisFirmwareButton.setEnabled(false);
+            selectDisFirmwareButton.setEnabled(!otaInProgress);
             writeSelectedDisButton.setEnabled(false);
-            selectTftFirmwareButton.setEnabled(false);
+            selectTftFirmwareButton.setEnabled(!otaInProgress);
             writeSelectedTftButton.setEnabled(false);
-            otaInProgress = false;
+            if (!wifiOtaInProgress) {
+                otaInProgress = false;
+            }
             lightCommandInProgress = false;
         }
+        updateMz3SpeedSectionUi(authenticated);
     }
 
     private void status(String message) {
@@ -2524,28 +3032,37 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 } catch (SecurityException ignored) {
                 }
             }
-            List<UUID> services = new ArrayList<>();
-            List<Integer> manufacturerIds = new ArrayList<>();
+            String trimmedName = (name == null || name.trim().isEmpty()) ? null : name.trim();
+            ScanHit existing = scanHits.get(device.getAddress());
+            if (trimmedName == null && existing != null) {
+                trimmedName = existing.advertisedName;
+            }
+            LinkedHashSet<UUID> serviceSet = new LinkedHashSet<>();
+            LinkedHashSet<Integer> manufacturerSet = new LinkedHashSet<>();
+            if (existing != null) {
+                serviceSet.addAll(existing.services);
+                manufacturerSet.addAll(existing.manufacturerIds);
+            }
             if (result.getScanRecord() != null) {
                 if (result.getScanRecord().getServiceUuids() != null) {
                     result.getScanRecord().getServiceUuids().forEach(
-                            parcelUuid -> services.add(parcelUuid.getUuid())
+                            parcelUuid -> serviceSet.add(parcelUuid.getUuid())
                     );
                 }
                 android.util.SparseArray<byte[]> data =
                         result.getScanRecord().getManufacturerSpecificData();
                 for (int index = 0; index < data.size(); index++) {
-                    manufacturerIds.add(data.keyAt(index));
+                    manufacturerSet.add(data.keyAt(index));
                 }
             }
             scanHits.put(
                     device.getAddress(),
                     new ScanHit(
                             device,
-                            name == null ? null : name.trim(),
+                            trimmedName,
                             result.getRssi(),
-                            services,
-                            manufacturerIds
+                            new ArrayList<>(serviceSet),
+                            new ArrayList<>(manufacturerSet)
                     )
             );
         }

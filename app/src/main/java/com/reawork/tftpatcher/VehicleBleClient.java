@@ -44,12 +44,27 @@ final class VehicleBleClient {
     private static final int CMD_IAP_WRITE = 8;
     private static final int CMD_IAP_CRC = 9;
     private static final int CMD_IAP_RESET = 10;
+    private static final int CMD_READ = 1;
+    private static final int CMD_WRITE = 2;
     private static final int CMD_WRITE_NR = 3;
+    private static final int CMD_READ_ACK = 4;
+    private static final int CMD_WRITE_ACK = 5;
+    private static final int MZ3_SPEED_TOGGLE_REG = 0xFE;
+    private static final int MZ3_SPEED_UNLOCK_MAGIC = 0x5A01;
+    private static final int MZ3_SPEED_LOCK_MAGIC = 0x5A00;
+    private static final int TFT_WIFI_SSID_REG = 0xE3;
+    private static final int TFT_WIFI_PASS_REG = 0xEB;
+    private static final int TFT_WIFI_IP_REG = 0xEF;
     private static final int DIS_HANDLE_RGB1_INDEX = 142;
     private static final int DIS_HANDLE_RGB2_INDEX = 157;
     private static final int DIS_IAP_LENGTH = 128;
+    private static final int DIS_IAP_FAST_LENGTH = 224;
+    private static final int DIS_FLASH_SECTOR_SIZE = 4096;
+    private static final int DIS_FAST_MIN_MTU = 240; // 224 + 13 (Enc2) + 3 (ATT) = 240
     private static final int TFT_IAP_LENGTH = 128;
     private static final int TFT_SMALL_PACKET_INTERVAL_MS = 10;
+    private static final long DIS_PROGRESS_MIN_INTERVAL_MS = 120;
+    private static final long OTA_PRIORITY_SETTLE_MS = 120;
     private static final int DIS_BEGIN_TIMEOUT_MS = 3000;
     private static final int DIS_WRITE_TIMEOUT_MS = 5000;
     private static final int DIS_CRC_TIMEOUT_MS = 5000;
@@ -98,6 +113,7 @@ final class VehicleBleClient {
     private final Listener listener;
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
     private final EncryptedNotificationBuffer receiveBuffer = new EncryptedNotificationBuffer();
+    private final Object writeLock = new Object();
 
     private volatile BluetoothGatt gatt;
     private BluetoothGattCharacteristic tx;
@@ -109,6 +125,7 @@ final class VehicleBleClient {
     private volatile boolean authenticated;
     private volatile boolean writeInProgress;
     private volatile boolean assumeNoResponseCallbacksMissing;
+    private volatile int negotiatedMtu = 23;
     private String deviceName;
     private byte[] authParameter;
     private byte[] serialBytes;
@@ -540,6 +557,237 @@ final class VehicleBleClient {
         return result;
     }
 
+    static final class Mz3SpeedToggleState {
+        final boolean unlocked;
+        final int rawValue;
+
+        Mz3SpeedToggleState(boolean unlocked, int rawValue) {
+            this.unlocked = unlocked;
+            this.rawValue = rawValue;
+        }
+    }
+
+    CompletableFuture<Mz3SpeedToggleState> readMz3SpeedUnlock() {
+        return exchangeMz3SpeedUnlock(null);
+    }
+
+    CompletableFuture<Mz3SpeedToggleState> setMz3SpeedUnlock(boolean unlock) {
+        return exchangeMz3SpeedUnlock(unlock);
+    }
+
+    private CompletableFuture<Mz3SpeedToggleState> exchangeMz3SpeedUnlock(Boolean targetUnlock) {
+        CompletableFuture<Mz3SpeedToggleState> result = new CompletableFuture<>();
+        if (!authenticated || otaInProgress || pending != null) {
+            result.completeExceptionally(new IllegalStateException(!authenticated
+                    ? "车辆尚未完成 Encryption2 认证" : "已有固件或诊断操作正在执行"));
+            return result;
+        }
+        otaInProgress = true;
+        Pending initialRequest;
+        try {
+            if (targetUnlock != null) {
+                initialRequest = newPending(
+                        VehicleBleClient::isMz3WriteAck,
+                        3000,
+                        false,
+                        false
+                );
+            } else {
+                initialRequest = newPending(
+                        frame -> frame.length >= 9
+                                && (frame[3] & 0xFF) == DIS_BOARD_ID
+                                && (frame[4] & 0xFF) == PROTOCOL2_BT_ID
+                                && (frame[5] & 0xFF) == CMD_READ_ACK
+                                && (frame[6] & 0xFF) == MZ3_SPEED_TOGGLE_REG,
+                        3000,
+                        false,
+                        false
+                );
+            }
+        } catch (Throwable error) {
+            otaInProgress = false;
+            result.completeExceptionally(error);
+            return result;
+        }
+
+        Thread thread = new Thread(() -> {
+            Pending activeRequest = initialRequest;
+            try {
+                if (targetUnlock != null) {
+                    int magic = targetUnlock ? MZ3_SPEED_UNLOCK_MAGIC : MZ3_SPEED_LOCK_MAGIC;
+                    byte[] payload = new byte[]{(byte) (magic & 0xFF), (byte) ((magic >>> 8) & 0xFF)};
+                    sendEncryptedRequest(
+                            buildBoardPlainFrame(DIS_BOARD_ID, CMD_WRITE, MZ3_SPEED_TOGGLE_REG, payload),
+                            activeRequest
+                    );
+                    activeRequest.future.get();
+                    Thread.sleep(150L);
+                    activeRequest = newPending(
+                            frame -> frame.length >= 9
+                                    && (frame[3] & 0xFF) == DIS_BOARD_ID
+                                    && (frame[4] & 0xFF) == PROTOCOL2_BT_ID
+                                    && (frame[5] & 0xFF) == CMD_READ_ACK
+                                    && (frame[6] & 0xFF) == MZ3_SPEED_TOGGLE_REG,
+                            3000,
+                            false,
+                            false
+                    );
+                }
+                sendEncryptedRequest(
+                        buildBoardPlainFrame(DIS_BOARD_ID, CMD_READ, MZ3_SPEED_TOGGLE_REG, new byte[]{0x02}),
+                        activeRequest
+                );
+                byte[] reply = activeRequest.future.get();
+                int raw = readUnsignedShortLe(reply, 7);
+                boolean unlocked = raw == MZ3_SPEED_UNLOCK_MAGIC;
+                if (targetUnlock != null && unlocked != targetUnlock) {
+                    throw new IllegalStateException(String.format(
+                            Locale.US,
+                            "写入校验不一致（回读 0x%04X），请确认已刷入 MZ3 30 可控速度显示固件",
+                            raw
+                    ));
+                }
+                releaseRequestBusy(activeRequest);
+                result.complete(new Mz3SpeedToggleState(unlocked, raw));
+            } catch (Throwable error) {
+                completeExceptionally(activeRequest, error);
+                releaseRequestBusy(activeRequest);
+                result.completeExceptionally(error);
+            }
+        }, "mz3-speed-toggle");
+        thread.setDaemon(true);
+        thread.start();
+        return result;
+    }
+
+    private static boolean isMz3WriteAck(byte[] frame) {
+        if (frame == null || frame.length < 7
+                || (frame[3] & 0xFF) != DIS_BOARD_ID
+                || (frame[4] & 0xFF) != PROTOCOL2_BT_ID
+                || (frame[5] & 0xFF) != CMD_WRITE_ACK) {
+            return false;
+        }
+        int arg = frame[6] & 0xFF;
+        if (arg == MZ3_SPEED_TOGGLE_REG) {
+            return true;
+        }
+        if (frame.length >= 8 && (frame[7] & 0xFF) == MZ3_SPEED_TOGGLE_REG) {
+            return true;
+        }
+        return frame.length == 7 && arg == 0;
+    }
+
+    CompletableFuture<TftWifiOtaClient.WifiInfo> readTftWifiInfo() {
+        CompletableFuture<TftWifiOtaClient.WifiInfo> result = new CompletableFuture<>();
+        if (!authenticated || otaInProgress || pending != null) {
+            result.completeExceptionally(new IllegalStateException(
+                    !authenticated ? "车辆尚未完成 Encryption2 认证" : "已有固件或诊断操作正在执行"
+            ));
+            return result;
+        }
+        otaInProgress = true;
+        Pending ssidRequest;
+        try {
+            ssidRequest = newPending(
+                    frame -> isTftReadAck(frame, TFT_WIFI_SSID_REG),
+                    3500,
+                    false,
+                    false
+            );
+        } catch (Throwable error) {
+            otaInProgress = false;
+            result.completeExceptionally(error);
+            return result;
+        }
+
+        Thread thread = new Thread(() -> {
+            Pending activeRequest = ssidRequest;
+            try {
+                // 1. Read 0xE3 (16B SSID; also switches TFT Wi-Fi into GO SoftAP mode)
+                sendEncryptedRequest(
+                        buildBoardPlainFrame(TFT_BOARD_ID, CMD_READ, TFT_WIFI_SSID_REG, new byte[]{0x10}),
+                        activeRequest
+                );
+                byte[] ssidFrame = activeRequest.future.get();
+                String ssid = extractNullTerminatedAscii(ssidFrame, 7, ssidFrame[2] & 0xFF);
+                if (ssid.isEmpty()) {
+                    throw new IllegalStateException("车机未返回有效 Wi-Fi SSID（可能不支持 Wi-Fi 高速刷写）");
+                }
+
+                // 2. Read 0xEB (8B WPA2 password)
+                activeRequest = newPending(
+                        frame -> isTftReadAck(frame, TFT_WIFI_PASS_REG),
+                        3500,
+                        false,
+                        false
+                );
+                sendEncryptedRequest(
+                        buildBoardPlainFrame(TFT_BOARD_ID, CMD_READ, TFT_WIFI_PASS_REG, new byte[]{0x08}),
+                        activeRequest
+                );
+                byte[] passFrame = activeRequest.future.get();
+                String password = extractNullTerminatedAscii(passFrame, 7, passFrame[2] & 0xFF);
+
+                // 3. Read 0xEF (4B IPv4 address, AP encodes 192.168.1.1 as LE 01 01 A8 C0)
+                String ip = TftWifiOtaClient.DEFAULT_IP;
+                try {
+                    activeRequest = newPending(
+                            frame -> isTftReadAck(frame, TFT_WIFI_IP_REG),
+                            2500,
+                            false,
+                            false
+                    );
+                    sendEncryptedRequest(
+                            buildBoardPlainFrame(TFT_BOARD_ID, CMD_READ, TFT_WIFI_IP_REG, new byte[]{0x04}),
+                            activeRequest
+                    );
+                    byte[] ipFrame = activeRequest.future.get();
+                    if (ipFrame.length >= 11 && (ipFrame[2] & 0xFF) >= 4) {
+                        int b0 = ipFrame[7] & 0xFF;
+                        int b1 = ipFrame[8] & 0xFF;
+                        int b2 = ipFrame[9] & 0xFF;
+                        int b3 = ipFrame[10] & 0xFF;
+                        if ((b0 | b1 | b2 | b3) != 0) {
+                            ip = (b0 == 192 && b1 == 168)
+                                    ? String.format(Locale.US, "%d.%d.%d.%d", b0, b1, b2, b3)
+                                    : String.format(Locale.US, "%d.%d.%d.%d", b3, b2, b1, b0);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // Fall back to standard SoftAP gateway 192.168.1.1
+                }
+
+                releaseRequestBusy(activeRequest);
+                result.complete(new TftWifiOtaClient.WifiInfo(ssid, password, ip));
+            } catch (Throwable error) {
+                completeExceptionally(activeRequest, error);
+                releaseRequestBusy(activeRequest);
+                result.completeExceptionally(error);
+            }
+        }, "tft-wifi-info");
+        thread.setDaemon(true);
+        thread.start();
+        return result;
+    }
+
+    private static boolean isTftReadAck(byte[] frame, int reg) {
+        return frame != null
+                && frame.length >= 7
+                && (frame[3] & 0xFF) == TFT_BOARD_ID
+                && (frame[4] & 0xFF) == PROTOCOL2_BT_ID
+                && (frame[5] & 0xFF) == CMD_READ_ACK
+                && (frame[6] & 0xFF) == reg;
+    }
+
+    private static String extractNullTerminatedAscii(byte[] data, int offset, int maxLen) {
+        int end = Math.min(data.length, offset + maxLen);
+        int len = 0;
+        while (offset + len < end && data[offset + len] != 0) {
+            len++;
+        }
+        return new String(data, offset, len, StandardCharsets.UTF_8).trim();
+    }
+
     CompletableFuture<Void> startDisOta(
             byte[] firmware,
             DisOtaListener otaListener
@@ -558,11 +806,13 @@ final class VehicleBleClient {
         CompletableFuture<Void> result = new CompletableFuture<>();
         Thread thread = new Thread(() -> {
             try {
+                boostConnectionForOta(otaListener::onStage);
                 runDisOta(firmware, otaListener);
                 result.complete(null);
             } catch (Throwable error) {
                 result.completeExceptionally(error);
             } finally {
+                restoreBalancedConnectionPriority();
                 otaInProgress = false;
             }
         }, "mzmix-dis-ota");
@@ -589,11 +839,13 @@ final class VehicleBleClient {
         CompletableFuture<Void> result = new CompletableFuture<>();
         Thread thread = new Thread(() -> {
             try {
+                boostConnectionForOta(otaListener::onStage);
                 runTftOta(firmware, otaListener);
                 result.complete(null);
             } catch (Throwable error) {
                 result.completeExceptionally(error);
             } finally {
+                restoreBalancedConnectionPriority();
                 otaInProgress = false;
             }
         }, "mzmix-tft-ota");
@@ -745,12 +997,79 @@ final class VehicleBleClient {
         otaListener.onStage("TFT OTA 完成；若蓝牙断开，等待仪表重启");
     }
 
+    private void boostConnectionForOta(java.util.function.Consumer<String> stageLogger) {
+        BluetoothGatt activeGatt = gatt;
+        if (activeGatt == null) {
+            return;
+        }
+        boolean priorityRequested = false;
+        if (Build.VERSION.SDK_INT >= 21) {
+            try {
+                priorityRequested = activeGatt.requestConnectionPriority(
+                        BluetoothGatt.CONNECTION_PRIORITY_HIGH
+                );
+            } catch (Exception ignored) {
+            }
+        }
+        boolean phyRequested = false;
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                activeGatt.setPreferredPhy(
+                        BluetoothDevice.PHY_LE_2M_MASK,
+                        BluetoothDevice.PHY_LE_2M_MASK,
+                        BluetoothDevice.PHY_OPTION_NO_PREFERRED
+                );
+                phyRequested = true;
+            } catch (Exception ignored) {
+            }
+        }
+        if (stageLogger != null && (priorityRequested || phyRequested)) {
+            stageLogger.accept("已启用高速 BLE 通道（High Priority"
+                    + (phyRequested ? " + 2M PHY" : "")
+                    + "，MTU=" + negotiatedMtu + "）");
+        }
+        if (priorityRequested) {
+            try {
+                Thread.sleep(OTA_PRIORITY_SETTLE_MS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void restoreBalancedConnectionPriority() {
+        BluetoothGatt activeGatt = gatt;
+        if (activeGatt != null && Build.VERSION.SDK_INT >= 21) {
+            try {
+                activeGatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static java.util.List<int[]> planDisChunks(int firmwareLength, int maxChunkLength) {
+        java.util.List<int[]> ranges = new java.util.ArrayList<>();
+        int offset = 0;
+        while (offset < firmwareLength) {
+            int remaining = firmwareLength - offset;
+            int sectorRemaining = DIS_FLASH_SECTOR_SIZE - (offset % DIS_FLASH_SECTOR_SIZE);
+            int len = Math.min(maxChunkLength, Math.min(sectorRemaining, remaining));
+            ranges.add(new int[]{offset, len});
+            offset += len;
+        }
+        return ranges;
+    }
+
     private void runDisOta(byte[] firmware, DisOtaListener otaListener) throws Exception {
         int crc = calculateIapCrc(firmware);
-        int packetCount = (firmware.length + DIS_IAP_LENGTH - 1) / DIS_IAP_LENGTH;
+        boolean useFast224 = negotiatedMtu >= DIS_FAST_MIN_MTU;
+        int maxChunk = useFast224 ? DIS_IAP_FAST_LENGTH : DIS_IAP_LENGTH;
+        java.util.List<int[]> chunks = planDisChunks(firmware.length, maxChunk);
+        int packetCount = chunks.size();
         otaListener.onStage(
-                "DIS OTA：trans_mode=1，IAP BEGIN，size="
-                        + firmware.length + "，packets=" + packetCount
+                "DIS OTA："
+                        + (useFast224 ? "224B 扇区对齐模式" : "128B 标准模式")
+                        + "，size=" + firmware.length + "，packets=" + packetCount
         );
 
         byte[] beginPayload = ByteBuffer.allocate(4)
@@ -769,11 +1088,14 @@ final class VehicleBleClient {
         requireIapSuccess(beginResponse, "DIS IAP BEGIN");
 
         int retryCount = 0;
+        int lastPercent = -1;
+        long lastProgressAtMs = 0L;
         for (int packetIndex = 0; packetIndex < packetCount; packetIndex++) {
-            int offset = packetIndex * DIS_IAP_LENGTH;
-            int length = Math.min(DIS_IAP_LENGTH, firmware.length - offset);
+            int[] range = chunks.get(packetIndex);
+            int offset = range[0];
+            int length = range[1];
             byte[] chunk = Arrays.copyOfRange(firmware, offset, offset + length);
-            if (chunk.length < DIS_IAP_LENGTH) {
+            if (!useFast224 && chunk.length < DIS_IAP_LENGTH) {
                 chunk = Arrays.copyOf(chunk, DIS_IAP_LENGTH);
             }
 
@@ -806,7 +1128,14 @@ final class VehicleBleClient {
             retryCount = 0;
             int completed = packetIndex + 1;
             int percent = Math.min(99, (int) (completed * 100L / packetCount));
-            otaListener.onProgress(percent, completed, packetCount);
+            long now = System.currentTimeMillis();
+            if (percent != lastPercent
+                    || completed == packetCount
+                    || (now - lastProgressAtMs) >= DIS_PROGRESS_MIN_INTERVAL_MS) {
+                otaListener.onProgress(percent, completed, packetCount);
+                lastPercent = percent;
+                lastProgressAtMs = now;
+            }
         }
 
         otaListener.onStage("DIS 分包完成，发送 IAP CRC 0x"
@@ -997,7 +1326,7 @@ final class VehicleBleClient {
     private synchronized void disconnect(String reason, Throwable error, boolean notifyListener) {
         authenticated = false;
         otaInProgress = false;
-        writeInProgress = false;
+        clearWriteInProgress();
         closeGatt();
         receiveBuffer.reset();
         Pending request = pending;
@@ -1117,6 +1446,7 @@ final class VehicleBleClient {
     ) {
         try {
             encryption.establishPairing(identity.authParameter);
+            receiveBuffer.reset();
             highestReceived = -1;
         } catch (Exception exception) {
             chain.completeExceptionally(exception);
@@ -1131,6 +1461,7 @@ final class VehicleBleClient {
                 60000,
                 false
         );
+        request.ignoreMacMismatch = true;
         request.interim = frame -> {
             if (frame[6] == 0) {
                 listener.onStatus("请在车辆按键上确认配对，最多等待 60 秒…");
@@ -1147,6 +1478,7 @@ final class VehicleBleClient {
             }
             try {
                 encryption.establish(Arrays.copyOfRange(secret, 0, 16), identity.authParameter);
+                receiveBuffer.reset();
                 authenticate(identity.serialBytes).whenComplete((unused, authError) -> {
                     if (authError != null) {
                         chain.completeExceptionally(authError);
@@ -1176,6 +1508,7 @@ final class VehicleBleClient {
                 6000,
                 false
         );
+        request.ignoreMacMismatch = true;
         try {
             sendEncryptedRequest(
                     concat(hex("5AA50E3E045D00"), vehicleSerialBytes),
@@ -1194,6 +1527,15 @@ final class VehicleBleClient {
     }
 
     private synchronized Pending newPending(FramePredicate predicate, long timeoutMs, boolean initial) {
+        return newPending(predicate, timeoutMs, initial, true);
+    }
+
+    private synchronized Pending newPending(
+            FramePredicate predicate,
+            long timeoutMs,
+            boolean initial,
+            boolean disconnectOnTimeout
+    ) {
         if (gatt == null || scheduler.isShutdown()) {
             throw new IllegalStateException("Bluetooth disconnected");
         }
@@ -1205,9 +1547,16 @@ final class VehicleBleClient {
         request.timeout = scheduler.schedule(() -> {
             synchronized (VehicleBleClient.this) {
                 if (pending == request) {
-                    listener.onLog("车辆响应超时，已断开连接");
-                    disconnect("车辆响应超时，已断开连接",
-                            new TimeoutException("车辆响应超时；连接已停止以确保状态确定"));
+                    if (disconnectOnTimeout) {
+                        listener.onLog("车辆响应超时，已断开连接");
+                        disconnect("车辆响应超时，已断开连接",
+                                new TimeoutException("车辆响应超时；连接已停止以确保状态确定"));
+                    } else {
+                        pending = null;
+                        listener.onLog("车辆响应超时（保持蓝牙连接）");
+                        request.future.completeExceptionally(
+                                new TimeoutException("车辆响应超时，请稍后重试"));
+                    }
                 }
             }
         }, timeoutMs, TimeUnit.MILLISECONDS);
@@ -1273,16 +1622,24 @@ final class VehicleBleClient {
                         : BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
         boolean noResponse =
                 writeType == BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE;
-        long effectiveWaitMs = noResponse && assumeNoResponseCallbacksMissing
-                ? 0
+        long effectiveWaitMs = noResponse
+                ? (assumeNoResponseCallbacksMissing ? 0 : Math.min(callbackWaitMs, IAP_GATT_CALLBACK_WAIT_MS))
                 : callbackWaitMs;
-        long deadline = System.currentTimeMillis() + effectiveWaitMs;
-        while (writeInProgress && expectedGatt == gatt && System.currentTimeMillis() < deadline) {
-            try {
-                Thread.sleep(10);
-            } catch (InterruptedException exception) {
-                Thread.currentThread().interrupt();
-                break;
+        if (effectiveWaitMs > 0) {
+            long deadline = System.currentTimeMillis() + effectiveWaitMs;
+            synchronized (writeLock) {
+                while (writeInProgress && expectedGatt == gatt) {
+                    long remaining = deadline - System.currentTimeMillis();
+                    if (remaining <= 0) {
+                        break;
+                    }
+                    try {
+                        writeLock.wait(remaining);
+                    } catch (InterruptedException exception) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
             }
         }
         synchronized (this) {
@@ -1294,18 +1651,33 @@ final class VehicleBleClient {
                 writeInProgress = false;
                 if (noResponse) assumeNoResponseCallbacksMissing = true;
             }
-            channel.setWriteType(writeType);
-            channel.setValue(wire);
             writeInProgress = true;
             try {
-                if (!expectedGatt.writeCharacteristic(channel)) {
-                    writeInProgress = false;
+                boolean accepted;
+                if (Build.VERSION.SDK_INT >= 33) {
+                    accepted = expectedGatt.writeCharacteristic(channel, wire, writeType)
+                            == android.bluetooth.BluetoothStatusCodes.SUCCESS;
+                } else {
+                    channel.setWriteType(writeType);
+                    channel.setValue(wire);
+                    accepted = expectedGatt.writeCharacteristic(channel);
+                }
+                if (!accepted) {
+                    clearWriteInProgress();
                     throw new IllegalStateException("Android rejected the Bluetooth write");
                 }
             } catch (SecurityException error) {
+                clearWriteInProgress();
                 handlePermissionRevoked(error);
                 throw error;
             }
+        }
+    }
+
+    private void clearWriteInProgress() {
+        synchronized (writeLock) {
+            writeInProgress = false;
+            writeLock.notifyAll();
         }
     }
 
@@ -1380,6 +1752,10 @@ final class VehicleBleClient {
         } else {
             NinebotEncryption2.DecryptedFrame decoded = encryption.decryptFrame(wire);
             if (!decoded.valid) {
+                if (request.ignoreMacMismatch) {
+                    listener.onLog("忽略配对/切换密钥期间的旧会话响应帧（MAC 不匹配）");
+                    return;
+                }
                 throw new SecurityException("车辆响应 MAC 校验失败");
             }
             if (decoded.counter <= highestReceived) {
@@ -1462,7 +1838,7 @@ final class VehicleBleClient {
         ) {
             synchronized (VehicleBleClient.this) {
                 if (callbackGatt != gatt) return;
-                writeInProgress = false;
+                clearWriteInProgress();
                 if (status != BluetoothGatt.GATT_SUCCESS) {
                     listener.onLog("GATT write status=" + status);
                 }
@@ -1474,6 +1850,7 @@ final class VehicleBleClient {
             synchronized (VehicleBleClient.this) {
                 if (callbackGatt != gatt) return;
                 if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
+                    negotiatedMtu = 23;
                     listener.onStatus("GATT 已连接，正在协商 MTU…");
                     try {
                         if (!callbackGatt.requestMtu(517)) {
@@ -1494,6 +1871,9 @@ final class VehicleBleClient {
         public void onMtuChanged(BluetoothGatt callbackGatt, int mtu, int status) {
             synchronized (VehicleBleClient.this) {
                 if (callbackGatt != gatt) return;
+                if (status == BluetoothGatt.GATT_SUCCESS && mtu > 23) {
+                    negotiatedMtu = mtu;
+                }
                 listener.onLog("MTU=" + mtu + " status=" + status);
                 try {
                     callbackGatt.discoverServices();
@@ -1549,7 +1929,7 @@ final class VehicleBleClient {
         public void onDescriptorWrite(BluetoothGatt callbackGatt, BluetoothGattDescriptor descriptor, int status) {
             synchronized (VehicleBleClient.this) {
                 if (callbackGatt != gatt) return;
-                writeInProgress = false;
+                clearWriteInProgress();
                 if (status == BluetoothGatt.GATT_SUCCESS && CCCD.equals(descriptor.getUuid())) {
                     startHandshake();
                 } else {
@@ -1562,6 +1942,7 @@ final class VehicleBleClient {
         public void onCharacteristicChanged(BluetoothGatt callbackGatt, BluetoothGattCharacteristic characteristic) {
             synchronized (VehicleBleClient.this) {
                 if (callbackGatt != gatt) return;
+                clearWriteInProgress();
                 if (RX_NORDIC.equals(characteristic.getUuid())
                         || RX_NINEBOT.equals(characteristic.getUuid())) {
                     handleNotification(characteristic.getValue());
@@ -1612,6 +1993,7 @@ final class VehicleBleClient {
         ScheduledFuture<?> timeout;
         JavaConsumer<byte[]> interim;
         int requestCounter;
+        boolean ignoreMacMismatch;
 
         Pending(FramePredicate predicate, boolean initial, BluetoothGatt connection) {
             this.predicate = predicate;
