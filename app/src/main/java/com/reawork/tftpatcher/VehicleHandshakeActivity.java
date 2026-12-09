@@ -510,14 +510,14 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         customFirmwareInfo.setPadding(0, 0, 0, dp(14));
         custom.addView(customFirmwareInfo);
         selectDisFirmwareButton = createActionButton("选择 DIS", false);
-        selectDisFirmwareButton.setEnabled(false);
+        selectDisFirmwareButton.setEnabled(true);
         selectDisFirmwareButton.setOnClickListener(v -> chooseFirmwareFile(false));
         writeSelectedDisButton = createActionButton("写入 DIS", true);
         writeSelectedDisButton.setEnabled(false);
         writeSelectedDisButton.setOnClickListener(v -> confirmSelectedFirmwareOta(false));
         addTwoColumnActions(custom, selectDisFirmwareButton, writeSelectedDisButton, 10);
         selectTftFirmwareButton = createActionButton("选择 TFT", false);
-        selectTftFirmwareButton.setEnabled(false);
+        selectTftFirmwareButton.setEnabled(true);
         selectTftFirmwareButton.setOnClickListener(v -> chooseFirmwareFile(true));
         writeSelectedTftButton = createActionButton("写入 TFT", true);
         writeSelectedTftButton.setEnabled(false);
@@ -2545,7 +2545,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                     "\n\nAUTHENTICATION: OK\n[DIS OTA / ROLLBACK] READY"
                             + "\n[TFT OTA / ROLLBACK] READY"
             );
-            if (isConnectedMz3Vehicle()) {
+            if (isConnectedMz3Vehicle() && selectedTftFirmware == null) {
                 refreshMz3SpeedUnlockState();
             }
         });
@@ -2660,7 +2660,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                         && !lightCommandInProgress
         );
         selectDisFirmwareButton.setEnabled(
-                connected && client.isAuthenticated() && !otaInProgress && !lightCommandInProgress
+                !otaInProgress && !lightCommandInProgress
         );
         writeSelectedDisButton.setEnabled(
                 connected
@@ -2670,7 +2670,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                         && !lightCommandInProgress
         );
         selectTftFirmwareButton.setEnabled(
-                connected && client.isAuthenticated() && !otaInProgress && !lightCommandInProgress
+                !otaInProgress && !lightCommandInProgress
         );
         writeSelectedTftButton.setEnabled(
                 connected
@@ -2694,9 +2694,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             disUnlockVoltageButton.setEnabled(false);
             disStockVoltageButton.setEnabled(false);
             tftStockButton.setEnabled(false);
-            selectDisFirmwareButton.setEnabled(false);
+            selectDisFirmwareButton.setEnabled(!otaInProgress);
             writeSelectedDisButton.setEnabled(false);
-            selectTftFirmwareButton.setEnabled(false);
+            selectTftFirmwareButton.setEnabled(!otaInProgress);
             writeSelectedTftButton.setEnabled(false);
             if (!wifiOtaInProgress) {
                 otaInProgress = false;
