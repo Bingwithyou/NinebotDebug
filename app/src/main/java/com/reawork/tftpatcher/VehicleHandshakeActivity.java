@@ -167,6 +167,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
 
     private BluetoothAdapter adapter;
     private VehicleBleClient client;
+    private final TftWifiOtaClient tftWifiOtaClient = new TftWifiOtaClient();
     private PairingKeyStore keyStore;
     private Button scanButton;
     private Button unfilteredScanButton;
@@ -226,6 +227,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private boolean activeScanUnfiltered;
     private boolean pairingInProgress;
     private boolean otaInProgress;
+    private boolean wifiOtaInProgress;
     private boolean lightCommandInProgress;
     private long otaProgressStartedAtMs;
     private long otaProgressLastAtMs;
@@ -1429,6 +1431,42 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             return;
         }
         String target = tft ? "TFT 显示屏" : "DIS 仪表控制器";
+        if (tft) {
+            new AppDialog.Builder(this)
+                    .setTitle("确认写入 TFT 固件")
+                    .setMessage(
+                            "目标：" + target
+                                    + "\n文件：" + name
+                                    + "\n大小：" + String.format(Locale.US, "%,d", firmware.length) + " B"
+                                    + "\n\nWi-Fi 高速模式走车机官方 P2P 热点 TCP（16868 端口，128 包窗口），约 10～30 秒完成；无 Wi-Fi 车型可选蓝牙兼容模式。"
+                                    + "\n写入期间保持车辆上电，不要锁车。"
+                    )
+                    .setPositiveButton(
+                            "Wi-Fi 高速写入（推荐）",
+                            (dialog, which) -> showFinalFirmwareConfirmation(
+                                    "TFT 显示屏（Wi-Fi 高速）",
+                                    () -> {
+                                        otaInProgress = true;
+                                        updateConnectionUi(true);
+                                        startTftWifiOta(firmware, "TFT 固件");
+                                    }
+                            )
+                    )
+                    .setNeutralButton(
+                            "蓝牙兼容写入",
+                            (dialog, which) -> showFinalFirmwareConfirmation(
+                                    "TFT 显示屏（蓝牙）",
+                                    () -> {
+                                        otaInProgress = true;
+                                        updateConnectionUi(true);
+                                        startTftOta(firmware, "TFT 固件");
+                                    }
+                            )
+                    )
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
         new AppDialog.Builder(this)
                 .setTitle("确认写入固件")
                 .setMessage(
@@ -1443,11 +1481,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                                 () -> {
                                     otaInProgress = true;
                                     updateConnectionUi(true);
-                                    if (tft) {
-                                        startTftOta(firmware, "TFT 固件");
-                                    } else {
-                                        startDisOta(firmware, "DIS 固件");
-                                    }
+                                    startDisOta(firmware, "DIS 固件");
                                 }
                         )
                 )
@@ -2221,27 +2255,36 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             return;
         }
         String message = "目标：TFT 显示屏\n\n"
-                + "写入期间保持车辆上电，不要锁车或断开蓝牙。";
+                + "支持 Wi-Fi 的彩屏仪表推荐使用 Wi-Fi 高速写入；无 Wi-Fi 车型请选蓝牙兼容写入。\n"
+                + "写入期间保持车辆上电，不要锁车。";
         new AppDialog.Builder(this)
                 .setTitle("确认恢复固件")
                 .setMessage(message)
                 .setPositiveButton(
-                        "继续",
+                        "Wi-Fi 高速写入（推荐）",
                         (dialog, which) -> showFinalFirmwareConfirmation(
-                                "TFT 显示屏",
-                                this::executeTftOta
+                                "TFT 显示屏（Wi-Fi 高速）",
+                                () -> executeTftOta(true)
+                        )
+                )
+                .setNeutralButton(
+                        "蓝牙兼容写入",
+                        (dialog, which) -> showFinalFirmwareConfirmation(
+                                "TFT 显示屏（蓝牙）",
+                                () -> executeTftOta(false)
                         )
                 )
                 .setNegativeButton("取消", null)
                 .show();
     }
 
-    private void executeTftOta() {
+    private void executeTftOta(boolean preferWifi) {
         executeTftOta(
                 tftAssetForSelection(),
                 tftSha256ForSelection(),
                 isF2z110Profile() ? "F2z 110 TFT v342 临时固件" : "TFT 原厂固件",
-                tftEncryptedSizeForSelection()
+                tftEncryptedSizeForSelection(),
+                preferWifi
         );
     }
 
@@ -2249,12 +2292,13 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             String asset,
             String expectedSha256,
             String kind,
-            int expectedSize
+            int expectedSize,
+            boolean preferWifi
     ) {
         otaInProgress = true;
         updateConnectionUi(true);
         status("正在读取并校验内置 " + kind + " 固件…");
-        reportView.append("\n\n[TFT OTA] loading " + kind);
+        reportView.append("\n\n[TFT OTA] loading " + kind + " mode=" + (preferWifi ? "wifi" : "ble"));
         new Thread(() -> {
             try {
                 byte[] firmware = readAsset(asset);
@@ -2267,11 +2311,105 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 if (!expectedSha256.equalsIgnoreCase(sha256)) {
                     throw new SecurityException("内置 TFT 固件 SHA-256 不匹配");
                 }
-                runOnUiThread(() -> startTftOta(firmware, kind));
+                runOnUiThread(() -> {
+                    if (preferWifi) {
+                        startTftWifiOta(firmware, kind);
+                    } else {
+                        startTftOta(firmware, kind);
+                    }
+                });
             } catch (Exception error) {
                 runOnUiThread(() -> finishTftOtaWithError(error));
             }
         }, "tft-ota-loader").start();
+    }
+
+    private void startTftWifiOta(byte[] firmware, String kind) {
+        wifiOtaInProgress = true;
+        showOtaProgress(kind + ".bin", firmware.length);
+        status("TFT Wi-Fi OTA：正在通过蓝牙读取车机热点信息（0xE3/0xEB/0xEF）…");
+        reportView.append(
+                "\n[TFT WIFI OTA] reading Wi-Fi credentials via BLE\n"
+                        + "kind=" + kind + "\n"
+                        + "size=" + firmware.length + "\n"
+                        + "target=0x23\n"
+                        + "transport=wifi-p2p-tcp:" + TftWifiOtaClient.TCP_PORT
+        );
+        client.readTftWifiInfo().whenComplete((wifiInfo, credError) -> runOnUiThread(() -> {
+            if (credError != null) {
+                finishTftWifiOtaWithFallback(firmware, kind, credError);
+                return;
+            }
+            status("已获取车机热点 " + wifiInfo.ssid + "，正在建立 Wi-Fi 高速通道…");
+            reportView.append(
+                    "\n[TFT WIFI OTA] ssid=" + wifiInfo.ssid
+                            + " ip=" + wifiInfo.ip + ":" + TftWifiOtaClient.TCP_PORT
+            );
+            tftWifiOtaClient.startWifiOta(
+                    this,
+                    wifiInfo,
+                    firmware,
+                    new VehicleBleClient.TftOtaListener() {
+                        @Override
+                        public void onStage(String message) {
+                            runOnUiThread(() -> {
+                                status(message);
+                                reportView.append("\n[TFT WIFI OTA] " + message);
+                            });
+                        }
+
+                        @Override
+                        public void onProgress(int percent, int packetIndex, int packetCount) {
+                            runOnUiThread(() -> {
+                                updateOtaProgress(
+                                        "TFT Wi-Fi OTA",
+                                        percent,
+                                        packetIndex,
+                                        packetCount
+                                );
+                                status(
+                                        "TFT Wi-Fi OTA " + percent + "%  ("
+                                                + packetIndex + "/" + packetCount + ")"
+                                );
+                            });
+                        }
+                    }
+            ).whenComplete((unused, wifiError) -> runOnUiThread(() -> {
+                if (wifiError == null) {
+                    wifiOtaInProgress = false;
+                    otaInProgress = false;
+                    updateConnectionUi(client.isAuthenticated());
+                    finishOtaProgress(true, "完成 · Wi-Fi 校验通过并已发送重启");
+                    status("TFT Wi-Fi 高速 OTA 完成，等待仪表重启刷写。");
+                    reportView.append("\n[TFT WIFI OTA] completed: " + kind);
+                } else {
+                    wifiOtaInProgress = false;
+                    finishTftWifiOtaWithFallback(firmware, kind, wifiError);
+                }
+            }));
+        }));
+    }
+
+    private void finishTftWifiOtaWithFallback(byte[] firmware, String kind, Throwable error) {
+        wifiOtaInProgress = false;
+        finishTftOtaWithError(error);
+        if (isFinishing() || isDestroyed() || !client.isAuthenticated()) {
+            return;
+        }
+        String message = safeMessage(error);
+        new AppDialog.Builder(this)
+                .setTitle("Wi-Fi 高速写入未完成")
+                .setMessage(
+                        "原因：" + message
+                                + "\n\n如果该车型不支持 Wi-Fi 热点或热点连接失败，可改用蓝牙兼容模式继续写入。"
+                )
+                .setPositiveButton("改用蓝牙写入", (dialog, which) -> {
+                    otaInProgress = true;
+                    updateConnectionUi(true);
+                    startTftOta(firmware, kind);
+                })
+                .setNegativeButton("关闭", null)
+                .show();
     }
 
     private void startTftOta(byte[] firmware, String kind) {
@@ -2418,9 +2556,13 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         runOnUiThread(() -> {
             if (powerDiagnosticDialog != null) powerDiagnosticDialog.connectionStopped(reason);
             if (powerPeakDialog != null) powerPeakDialog.connectionStopped(reason);
-            otaInProgress = false;
+            if (!wifiOtaInProgress) {
+                otaInProgress = false;
+            }
             updateConnectionUi(false);
-            status(reason);
+            if (!wifiOtaInProgress) {
+                status(reason);
+            }
         });
     }
 
@@ -2556,7 +2698,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             writeSelectedDisButton.setEnabled(false);
             selectTftFirmwareButton.setEnabled(false);
             writeSelectedTftButton.setEnabled(false);
-            otaInProgress = false;
+            if (!wifiOtaInProgress) {
+                otaInProgress = false;
+            }
             lightCommandInProgress = false;
         }
         updateMz3SpeedSectionUi(authenticated);

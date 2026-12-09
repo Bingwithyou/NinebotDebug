@@ -52,6 +52,9 @@ final class VehicleBleClient {
     private static final int MZ3_SPEED_TOGGLE_REG = 0xFE;
     private static final int MZ3_SPEED_UNLOCK_MAGIC = 0x5A01;
     private static final int MZ3_SPEED_LOCK_MAGIC = 0x5A00;
+    private static final int TFT_WIFI_SSID_REG = 0xE3;
+    private static final int TFT_WIFI_PASS_REG = 0xEB;
+    private static final int TFT_WIFI_IP_REG = 0xEF;
     private static final int DIS_HANDLE_RGB1_INDEX = 142;
     private static final int DIS_HANDLE_RGB2_INDEX = 157;
     private static final int DIS_IAP_LENGTH = 128;
@@ -672,6 +675,117 @@ final class VehicleBleClient {
             return true;
         }
         return frame.length == 7 && arg == 0;
+    }
+
+    CompletableFuture<TftWifiOtaClient.WifiInfo> readTftWifiInfo() {
+        CompletableFuture<TftWifiOtaClient.WifiInfo> result = new CompletableFuture<>();
+        if (!authenticated || otaInProgress || pending != null) {
+            result.completeExceptionally(new IllegalStateException(
+                    !authenticated ? "车辆尚未完成 Encryption2 认证" : "已有固件或诊断操作正在执行"
+            ));
+            return result;
+        }
+        otaInProgress = true;
+        Pending ssidRequest;
+        try {
+            ssidRequest = newPending(
+                    frame -> isTftReadAck(frame, TFT_WIFI_SSID_REG),
+                    3500,
+                    false,
+                    false
+            );
+        } catch (Throwable error) {
+            otaInProgress = false;
+            result.completeExceptionally(error);
+            return result;
+        }
+
+        Thread thread = new Thread(() -> {
+            Pending activeRequest = ssidRequest;
+            try {
+                // 1. Read 0xE3 (16B SSID; also switches TFT Wi-Fi into GO SoftAP mode)
+                sendEncryptedRequest(
+                        buildBoardPlainFrame(TFT_BOARD_ID, CMD_READ, TFT_WIFI_SSID_REG, new byte[]{0x10}),
+                        activeRequest
+                );
+                byte[] ssidFrame = activeRequest.future.get();
+                String ssid = extractNullTerminatedAscii(ssidFrame, 7, ssidFrame[2] & 0xFF);
+                if (ssid.isEmpty()) {
+                    throw new IllegalStateException("车机未返回有效 Wi-Fi SSID（可能不支持 Wi-Fi 高速刷写）");
+                }
+
+                // 2. Read 0xEB (8B WPA2 password)
+                activeRequest = newPending(
+                        frame -> isTftReadAck(frame, TFT_WIFI_PASS_REG),
+                        3500,
+                        false,
+                        false
+                );
+                sendEncryptedRequest(
+                        buildBoardPlainFrame(TFT_BOARD_ID, CMD_READ, TFT_WIFI_PASS_REG, new byte[]{0x08}),
+                        activeRequest
+                );
+                byte[] passFrame = activeRequest.future.get();
+                String password = extractNullTerminatedAscii(passFrame, 7, passFrame[2] & 0xFF);
+
+                // 3. Read 0xEF (4B IPv4 address, AP encodes 192.168.1.1 as LE 01 01 A8 C0)
+                String ip = TftWifiOtaClient.DEFAULT_IP;
+                try {
+                    activeRequest = newPending(
+                            frame -> isTftReadAck(frame, TFT_WIFI_IP_REG),
+                            2500,
+                            false,
+                            false
+                    );
+                    sendEncryptedRequest(
+                            buildBoardPlainFrame(TFT_BOARD_ID, CMD_READ, TFT_WIFI_IP_REG, new byte[]{0x04}),
+                            activeRequest
+                    );
+                    byte[] ipFrame = activeRequest.future.get();
+                    if (ipFrame.length >= 11 && (ipFrame[2] & 0xFF) >= 4) {
+                        int b0 = ipFrame[7] & 0xFF;
+                        int b1 = ipFrame[8] & 0xFF;
+                        int b2 = ipFrame[9] & 0xFF;
+                        int b3 = ipFrame[10] & 0xFF;
+                        if ((b0 | b1 | b2 | b3) != 0) {
+                            ip = (b0 == 192 && b1 == 168)
+                                    ? String.format(Locale.US, "%d.%d.%d.%d", b0, b1, b2, b3)
+                                    : String.format(Locale.US, "%d.%d.%d.%d", b3, b2, b1, b0);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // Fall back to standard SoftAP gateway 192.168.1.1
+                }
+
+                releaseRequestBusy(activeRequest);
+                result.complete(new TftWifiOtaClient.WifiInfo(ssid, password, ip));
+            } catch (Throwable error) {
+                completeExceptionally(activeRequest, error);
+                releaseRequestBusy(activeRequest);
+                result.completeExceptionally(error);
+            }
+        }, "tft-wifi-info");
+        thread.setDaemon(true);
+        thread.start();
+        return result;
+    }
+
+    private static boolean isTftReadAck(byte[] frame, int reg) {
+        return frame != null
+                && frame.length >= 7
+                && (frame[3] & 0xFF) == TFT_BOARD_ID
+                && (frame[4] & 0xFF) == PROTOCOL2_BT_ID
+                && (frame[5] & 0xFF) == CMD_READ_ACK
+                && (frame[6] & 0xFF) == reg;
+    }
+
+    private static String extractNullTerminatedAscii(byte[] data, int offset, int maxLen) {
+        int end = Math.min(data.length, offset + maxLen);
+        int len = 0;
+        while (offset + len < end && data[offset + len] != 0) {
+            len++;
+        }
+        return new String(data, offset, len, StandardCharsets.UTF_8).trim();
     }
 
     CompletableFuture<Void> startDisOta(
