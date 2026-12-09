@@ -1,7 +1,11 @@
 {
-  "versionCode": 72,
-  "versionName": "2.8.1",
+  "versionCode": 73,
+  "versionName": "2.8.2",
   "minSupportedVersionCode": 0,
-  "downloadUrl": "https://github.com/EVWD1337/NinebotDebug/releases/download/v2.8.1/NinebotDebug-v2.8.1.apk",
-  "releaseNotes": "- 全面重做界面与交互动效，恢复启动免责声明\n- 更新 MZMIX2024 灯效固件至 v7\nGitHub 发布页：https://github.com/EVWD1337/NinebotDebug/releases/tag/v2.8.1"
+  "downloadUrl": "https://github.com/EVWD1337/NinebotDebug/releases/download/v2.8.2/NinebotDebug-v2.8.2.apk",
+  "releaseNotes": "- 修复车辆扫描与配对切换，优化 DIS OTA 与 TFT Wi-Fi 写入\n- 新增 MZ3 30 可控速度显示和 MZMAX2025 固件方案\n- MZMAX2025 候选 DIS 未测试，不代表完整速度解锁\nGitHub 发布页：https://github.com/EVWD1337/NinebotDebug/releases/tag/v2.8.2",
+  "fd": true,
+  "fdTitle": "洪山区寻犬｜黑色老年泰迪",
+  "fdContent": "【走失地点】\n武汉市洪山区珞南街道石牌园社区附近\n\n【走失时间】\n2026年12月9日，中午12点左右\n\n【狗狗特征】\n黑色泰迪，10岁，约10斤，患有白内障\n\n【酬谢】\n找到并送还：1000元\n若不幸离世，找到遗体：800元\n\n请路过附近的朋友帮忙留意，提供线索也十分感谢！",
+  "fdContact": "QQ 3752174063"
 }

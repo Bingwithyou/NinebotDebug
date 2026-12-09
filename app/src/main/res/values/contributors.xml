@@ -4,10 +4,18 @@
         <item>恒归雨</item>
         <item>荧</item>
         <item>兵尐</item>
+        <item>bit-tiger-RX</item>
+        <item>LINGSHINs</item>
+        <item>gggssepgf（iceywater）</item>
+        <item>拾贰</item>
     </string-array>
     <string-array name="contributors_roles">
         <item>固件测试</item>
         <item>固件测试</item>
         <item>固件提供（FZ330）</item>
+        <item>CZ90、Mz110 车型适配</item>
+        <item>固件提供（CZ90）</item>
+        <item>蓝牙扫描与认证修复</item>
+        <item>固件提供（MZMAX2025）</item>
     </string-array>
 </resources>

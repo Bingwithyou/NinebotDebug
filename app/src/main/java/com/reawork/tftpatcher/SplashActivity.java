@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
@@ -18,7 +19,7 @@ import android.widget.TextView;
 
 public final class SplashActivity extends Activity {
     private static final String TAG = "NinebotUpdate";
-    private static final long VERSION_CHECK_HARD_TIMEOUT_MS = 4000L;
+    private static final long VERSION_CHECK_HARD_TIMEOUT_MS = 6000L;
     private boolean transitionStarted;
     private boolean introFinished;
     private boolean versionCheckFinished;
@@ -28,17 +29,24 @@ public final class SplashActivity extends Activity {
     private View contentRoot;
     private TextView startupStatus;
     private AppDialog updateDialog;
+    private StartupNoticeDialog noticeDialog;
+    private String displayedNoticeIdentity = "";
+    private String acknowledgedNoticeIdentity = "";
+    private long noticeUnlockAt;
     private VersionChecker.UpdateInfo updateInfo;
     private final Runnable versionCheckTimeout = () -> finishVersionCheck(null);
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) restoreStartupState(savedInstanceState);
         getWindow().setStatusBarColor(AppUi.BG);
         getWindow().setNavigationBarColor(AppUi.BG);
         contentRoot = createContentView();
         setContentView(contentRoot);
-        contentRoot.postDelayed(versionCheckTimeout, VERSION_CHECK_HARD_TIMEOUT_MS);
-        VersionChecker.check(this, this::finishVersionCheck);
+        if (!versionCheckFinished) {
+            contentRoot.postDelayed(versionCheckTimeout, VERSION_CHECK_HARD_TIMEOUT_MS);
+            VersionChecker.check(this, this::finishVersionCheck);
+        }
     }
 
     private View createContentView() {
@@ -88,9 +96,16 @@ public final class SplashActivity extends Activity {
     }
 
     private void finishVersionCheck(VersionChecker.UpdateInfo info) {
-        if (versionCheckFinished || transitionStarted || isFinishing() || isDestroyed()) return;
+        if (transitionStarted || mainTransitionScheduled || isFinishing() || isDestroyed()) return;
+        if (versionCheckFinished && info == null) return;
+        if (noticeDialog != null && info != null
+                && (!info.startupNotice.enabled
+                || !info.startupNotice.identity().equals(displayedNoticeIdentity))) {
+            noticeDialog.dismiss();
+            noticeDialog = null;
+        }
         versionCheckFinished = true;
-        updateInfo = info;
+        updateInfo = info != null ? info : VersionChecker.cachedInfo(this);
         contentRoot.removeCallbacks(versionCheckTimeout);
         startupStatus.setText("");
         continueAfterStartupChecks();
@@ -99,12 +114,72 @@ public final class SplashActivity extends Activity {
     private void continueAfterStartupChecks() {
         if (!introFinished || !versionCheckFinished || transitionStarted || mainTransitionScheduled
                 || waitingForBrowser || isFinishing() || isDestroyed()) return;
+        if (updateInfo != null && updateInfo.startupNotice.enabled
+                && !acknowledgedNoticeIdentity.equals(updateInfo.startupNotice.identity())) {
+            showStartupNotice(updateInfo.startupNotice);
+            return;
+        }
         if (updateInfo != null && updateInfo.updateAvailable) {
             showUpdateDialog(updateInfo);
             return;
         }
         mainTransitionScheduled = true;
         fadeIntoMain();
+    }
+
+    private void showStartupNotice(StartupNotice notice) {
+        if (noticeDialog != null && noticeDialog.isShowing()) return;
+        String identity = notice.identity();
+        if (!identity.equals(displayedNoticeIdentity)) {
+            displayedNoticeIdentity = identity;
+            noticeUnlockAt = SystemClock.elapsedRealtime() + StartupNotice.LOCK_DURATION_MS;
+        }
+        noticeDialog = new StartupNoticeDialog(this, notice, noticeUnlockAt, () -> {
+            acknowledgedNoticeIdentity = identity;
+            noticeDialog = null;
+            continueAfterStartupChecks();
+        });
+        noticeDialog.show();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("displayedNotice", displayedNoticeIdentity);
+        state.putString("acknowledgedNotice", acknowledgedNoticeIdentity);
+        state.putLong("noticeUnlockAt", noticeUnlockAt);
+        state.putBoolean("versionCheckFinished", versionCheckFinished);
+        if (updateInfo != null) {
+            Bundle info = new Bundle();
+            info.putBoolean("available", updateInfo.updateAvailable);
+            info.putBoolean("force", updateInfo.force);
+            info.putInt("code", updateInfo.remoteVersionCode);
+            info.putString("name", updateInfo.remoteVersionName);
+            info.putString("notes", updateInfo.releaseNotes);
+            info.putString("url", updateInfo.downloadUrl);
+            info.putBoolean("fd", updateInfo.startupNotice.enabled);
+            info.putString("title", updateInfo.startupNotice.title);
+            info.putString("content", updateInfo.startupNotice.content);
+            info.putString("contact", updateInfo.startupNotice.contact);
+            state.putBundle("updateInfo", info);
+        }
+    }
+
+    private void restoreStartupState(Bundle state) {
+        displayedNoticeIdentity = state.getString("displayedNotice", "");
+        acknowledgedNoticeIdentity = state.getString("acknowledgedNotice", "");
+        noticeUnlockAt = state.getLong("noticeUnlockAt", 0L);
+        if (noticeUnlockAt - SystemClock.elapsedRealtime() > StartupNotice.LOCK_DURATION_MS) {
+            noticeUnlockAt = SystemClock.elapsedRealtime() + StartupNotice.LOCK_DURATION_MS;
+        }
+        versionCheckFinished = state.getBoolean("versionCheckFinished", false);
+        Bundle info = state.getBundle("updateInfo");
+        if (info != null) {
+            StartupNotice notice = new StartupNotice(info.getBoolean("fd"), info.getString("title"),
+                    info.getString("content"), info.getString("contact"));
+            updateInfo = new VersionChecker.UpdateInfo(info.getBoolean("available"), info.getBoolean("force"),
+                    info.getInt("code"), info.getString("name", ""), info.getString("notes", ""),
+                    info.getString("url", ""), notice);
+        }
     }
 
     private void showUpdateDialog(VersionChecker.UpdateInfo info) {
@@ -188,6 +263,10 @@ public final class SplashActivity extends Activity {
         if (updateDialog != null) {
             updateDialog.dismiss();
             updateDialog = null;
+        }
+        if (noticeDialog != null) {
+            noticeDialog.dismiss();
+            noticeDialog = null;
         }
         super.onDestroy();
     }

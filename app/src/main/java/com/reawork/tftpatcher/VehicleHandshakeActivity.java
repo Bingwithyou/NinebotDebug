@@ -51,14 +51,17 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private static final int REQUEST_PERMISSIONS = 2001;
     private static final int REQUEST_PICK_DIS_FIRMWARE = 2002;
     private static final int REQUEST_PICK_TFT_FIRMWARE = 2003;
+    private static final int REQUEST_WIFI_PERMISSION = 2004;
     private static final String FIRMWARE_MZMIX_V1 = "MZMIX2024";
     private static final String FIRMWARE_MZMIX_V2 = "未测试固件";
+    private static final String FIRMWARE_MZMAX2025 = "MZMAX2025";
     private static final String FIRMWARE_MZ3_30 = "MZ3 30";
     private static final String FIRMWARE_FZ330 = "FZ330";
     private static final String FIRMWARE_MMAX2_110P = "Mmax2 110P";
     private static final String FIRMWARE_MZMIX25 = "MZ MIX 25";
     private static final String FIRMWARE_F2Z_110 = "F2z 110";
     private static final String FIRMWARE_F2Z_110MAX = "F2z 110 Max";
+    private static final String FIRMWARE_CZ90 = "Cz90";
     private static final String DIS_STOCK_ASSET =
             "DIS_WMDLB25FKA0960_v601_blueEncrypt.bin";
     private static final String DIS_STOCK_SHA256 =
@@ -135,6 +138,10 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private static final String MZMIX25_SPEED_SHA256 =
             "c0023c8fbddc0ad9cc258203511becc8228633adf437f8a322c0b1369bc519bc";
     private static final int MZMIX25_ENCRYPTED_SIZE = 412736;
+    private static final String MZMAX2025_DIS_CANDIDATE_ASSET = "MZMAX2025_DIS_candidate.bin";
+    private static final String MZMAX2025_DIS_CANDIDATE_SHA256 =
+            "1193810dc6e84fab9ebcdbff7bb91c771389c7f80ccad8a0d03e89953274480b";
+    private static final int MZMAX2025_DIS_CANDIDATE_SIZE = 412736;
     private static final String TFT_STOCK_ASSET =
             "TFT_Z019CYX25E8C8297_v341_blueEncrypt.bin";
     private static final String TFT_STOCK_SHA256 =
@@ -170,6 +177,15 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private static final String F2Z_110MAX_DIS_2401_SPEED_SHA256 =
             "30f8b20f906e0fbe3b8988970099cb7aa4873ebe4c53358f57671ee8e0fb37e0";
     private static final int F2Z_110MAX_DIS_2401_ENCRYPTED_SIZE = 423320;
+    private static final String CZ90_DIS_STOCK_ASSET =
+            "CZ90_DIS_v1323_stock.bin";
+    private static final String CZ90_DIS_STOCK_SHA256 =
+            "9d214c1871fc2f4217e8e72eb7333d0ec6d1dfb6f70e89661e22c0fe2106c88d";
+    private static final String CZ90_DIS_SPEED_ASSET =
+            "CZ90_DIS_v1323_speed.bin";
+    private static final String CZ90_DIS_SPEED_SHA256 =
+            "657e0498c52c3b9372eb41b84afc8543b04ec82545c63aaaa23d6df0c9bae927";
+    private static final int CZ90_DIS_ENCRYPTED_SIZE = 438024;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable finishScanRunnable = this::finishScan;
@@ -239,6 +255,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     private boolean pairingInProgress;
     private boolean otaInProgress;
     private boolean wifiOtaInProgress;
+    private byte[] pendingWifiOtaFirmware;
+    private String pendingWifiOtaKind;
     private boolean lightCommandInProgress;
     private long otaProgressStartedAtMs;
     private long otaProgressLastAtMs;
@@ -786,8 +804,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
 
     private void showFirmwarePopup() {
         if (otaInProgress || lightCommandInProgress) return;
-        String[] models = {FIRMWARE_MZMIX_V1, FIRMWARE_MZMIX_V2, FIRMWARE_MZ3_30, FIRMWARE_FZ330,
-                FIRMWARE_MMAX2_110P, FIRMWARE_MZMIX25, FIRMWARE_F2Z_110, FIRMWARE_F2Z_110MAX};
+        String[] models = {FIRMWARE_MZMIX_V1, FIRMWARE_MZMIX_V2, FIRMWARE_MZMAX2025,
+                FIRMWARE_MZ3_30, FIRMWARE_FZ330, FIRMWARE_MMAX2_110P,
+                FIRMWARE_MZMIX25, FIRMWARE_F2Z_110, FIRMWARE_F2Z_110MAX, FIRMWARE_CZ90};
         int selected = java.util.Arrays.asList(models).indexOf(selectedFirmware);
         new AppDialog.Builder(this).setTitle("选择车型方案")
                 .setSingleChoiceItems(models, selected, (dialog, which) -> {
@@ -824,9 +843,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         }
         if (disSpeedButton != null) {
             disSpeedButton.setVisibility(View.VISIBLE);
-            disSpeedButton.setText(hasDis
-                    ? "DIS · " + operationProfile + "\n仅写入速度解锁"
-                    : "DIS · 仪表控制器\n暂无固件");
+            disSpeedButton.setText(isMzMax2025Profile()
+                    ? "DIS · MZMAX2025\n候选显示分支 · 未测试"
+                    : "DIS · " + operationProfile + "\n仅写入速度解锁");
             disSpeedButton.setEnabled(
                     client.isAuthenticated()
                             && hasDis
@@ -873,6 +892,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                     : "DIS · 仪表控制器\n暂无固件");
         }
         if (thirdPartyNoticeView != null) {
+            thirdPartyNoticeView.setText(isMzMax2025Profile()
+                    ? "拾贰提供候选固件 · 未经实车验证"
+                    : "第三方提供");
             thirdPartyNoticeView.setVisibility(
                     isThirdPartySpeedProfile() ? View.VISIBLE : View.GONE
             );
@@ -882,6 +904,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             tftStockButton.setText(hasTft
                     ? isF2z110Profile()
                     ? "TFT · 彩屏仪表\n写入临时固件 · v342"
+                    : isMzMax2025Profile()
+                    ? "TFT · MZMAX2025\nv607 共用载荷 · 静态匹配"
                     : isMz3Profile()
                     ? "TFT · 彩屏仪表\n恢复原厂固件 · v607"
                     : "TFT · 彩屏仪表\n恢复原厂固件 · v341"
@@ -936,6 +960,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private String operationProfileLabel() {
+        if (isMzMax2025Profile()) {
+            return "MZMAX2025 DIS v3.1.5";
+        }
         if (isFz330Profile()) {
             return "FZ330 DIS 61358";
         }
@@ -954,10 +981,16 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (isF2z110Profile()) {
             return "F2z 110 v865";
         }
+        if (isCz90Profile()) {
+            return "Cz90 DIS v1323";
+        }
         return "MZMIX2024";
     }
 
     private String stockAssetForSelection() {
+        if (isMzMax2025Profile()) {
+            return MZMIX25_STOCK_ASSET;
+        }
         if (isFz330Profile()) {
             return FZ330_DIS_STOCK_ASSET;
         }
@@ -976,6 +1009,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (isF2z110Profile()) {
             return F2Z_110_DIS_STOCK_ASSET;
         }
+        if (isCz90Profile()) {
+            return CZ90_DIS_STOCK_ASSET;
+        }
         if (isMzMixProfile()) {
             return DIS_STOCK_ASSET;
         }
@@ -983,6 +1019,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private String stockSha256ForSelection() {
+        if (isMzMax2025Profile()) {
+            return MZMIX25_STOCK_SHA256;
+        }
         if (isFz330Profile()) {
             return FZ330_DIS_STOCK_SHA256;
         }
@@ -1001,6 +1040,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (isF2z110Profile()) {
             return F2Z_110_DIS_STOCK_SHA256;
         }
+        if (isCz90Profile()) {
+            return CZ90_DIS_STOCK_SHA256;
+        }
         if (isMzMixProfile()) {
             return DIS_STOCK_SHA256;
         }
@@ -1008,6 +1050,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private String speedAssetForSelection() {
+        if (isMzMax2025Profile()) {
+            return MZMAX2025_DIS_CANDIDATE_ASSET;
+        }
         if (isFz330Profile()) {
             return FZ330_DIS_SPEED_ASSET;
         }
@@ -1026,6 +1071,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (isF2z110Profile()) {
             return F2Z_110_DIS_SPEED_ASSET;
         }
+        if (isCz90Profile()) {
+            return CZ90_DIS_SPEED_ASSET;
+        }
         if (isMzMixProfile()) {
             return DIS_SPEED_ASSET;
         }
@@ -1033,6 +1081,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private String speedSha256ForSelection() {
+        if (isMzMax2025Profile()) {
+            return MZMAX2025_DIS_CANDIDATE_SHA256;
+        }
         if (isFz330Profile()) {
             return FZ330_DIS_SPEED_SHA256;
         }
@@ -1051,6 +1102,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         if (isF2z110Profile()) {
             return F2Z_110_DIS_SPEED_SHA256;
         }
+        if (isCz90Profile()) {
+            return CZ90_DIS_SPEED_SHA256;
+        }
         if (isMzMixProfile()) {
             return DIS_SPEED_SHA256;
         }
@@ -1058,6 +1112,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private int disEncryptedSizeForSelection() {
+        if (isMzMax2025Profile()) {
+            return MZMAX2025_DIS_CANDIDATE_SIZE;
+        }
         if (isFz330Profile()) {
             return FZ330_DIS_ENCRYPTED_SIZE;
         }
@@ -1075,6 +1132,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         }
         if (isF2z110Profile()) {
             return F2Z_110_DIS_ENCRYPTED_SIZE;
+        }
+        if (isCz90Profile()) {
+            return CZ90_DIS_ENCRYPTED_SIZE;
         }
         if (isMzMixProfile()) {
             return DIS_ENCRYPTED_SIZE;
@@ -1115,6 +1175,10 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 || FIRMWARE_MZMIX_V2.equals(selectedFirmware);
     }
 
+    private boolean isMzMax2025Profile() {
+        return FIRMWARE_MZMAX2025.equals(selectedFirmware);
+    }
+
     private boolean isMz3Profile() {
         return FIRMWARE_MZ3_30.equals(selectedFirmware);
     }
@@ -1139,16 +1203,22 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         return FIRMWARE_F2Z_110MAX.equals(selectedFirmware);
     }
 
+    private boolean isCz90Profile() {
+        return FIRMWARE_CZ90.equals(selectedFirmware);
+    }
+
     private boolean isF2zProfile() {
         return isF2z110Profile() || isF2z110MaxProfile();
     }
 
     private boolean isThirdPartySpeedProfile() {
-        return isMmax2Profile() || isMzMix25Profile();
+        return isMmax2Profile() || isMzMix25Profile() || isCz90Profile()
+                || isMzMax2025Profile();
     }
 
     private boolean hasTftFirmwareForSelection() {
-        return isMzMixProfile() || isF2z110Profile() || isMz3Profile();
+        return isMzMixProfile() || isF2z110Profile() || isMz3Profile()
+                || isMzMax2025Profile();
     }
 
     private boolean hasDisFirmwareForSelection() {
@@ -1156,6 +1226,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private String tftAssetForSelection() {
+        if (isMzMax2025Profile()) {
+            return MZ3_30_TFT_STOCK_ASSET;
+        }
         if (isF2z110Profile()) {
             return F2Z_110_TFT_ASSET;
         }
@@ -1169,6 +1242,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private String tftSha256ForSelection() {
+        if (isMzMax2025Profile()) {
+            return MZ3_30_TFT_STOCK_SHA256;
+        }
         if (isF2z110Profile()) {
             return F2Z_110_TFT_SHA256;
         }
@@ -1182,6 +1258,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private int tftEncryptedSizeForSelection() {
+        if (isMzMax2025Profile()) {
+            return MZ3_30_TFT_STOCK_ENCRYPTED_SIZE;
+        }
         if (isF2z110Profile()) {
             return F2Z_110_TFT_ENCRYPTED_SIZE;
         }
@@ -1344,12 +1423,18 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             targetProfile = FIRMWARE_MZ3_30;
         } else if ("36DC".equals(code)) {
             targetProfile = FIRMWARE_FZ330;
-        } else if ("2PDE".equals(code)) {
+        } else if ("2PDE".equals(code) || "2PDD".equals(code)) {
+            // Mz110 (2PDD) is vehicle-tested to flash the MZ MIX 25 stock and
+            // speed-unlock firmware, so it shares the same profile.
             targetProfile = FIRMWARE_MZMIX25;
         } else if ("1RDA".equals(code) || "1RDF".equals(code)) {
             targetProfile = FIRMWARE_MMAX2_110P;
+        // 2PDA maps to both MZMAX2025 and MMAX2 110P in the local catalog;
+        // leave the firmware profile unchanged so the user can choose explicitly.
         } else if ("0KDK".equals(code)) {
             targetProfile = FIRMWARE_F2Z_110;
+        } else if ("0MDA".equals(code)) {
+            targetProfile = FIRMWARE_CZ90;
         }
         if (targetProfile != null && !targetProfile.equals(selectedFirmware)) {
             selectedFirmware = targetProfile;
@@ -1487,7 +1572,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                                     + "\n写入期间保持车辆上电，不要锁车。"
                     )
                     .setPositiveButton(
-                            "Wi-Fi 高速写入（推荐）",
+                            "WIFI",
                             (dialog, which) -> showFinalFirmwareConfirmation(
                                     "TFT 显示屏（Wi-Fi 高速）",
                                     () -> {
@@ -1498,7 +1583,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                             )
                     )
                     .setNeutralButton(
-                            "蓝牙兼容写入",
+                            "蓝牙",
                             (dialog, which) -> showFinalFirmwareConfirmation(
                                     "TFT 显示屏（蓝牙）",
                                     () -> {
@@ -1597,6 +1682,10 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 return "F2z 110 Max DIS 2401 原厂";
             case "30f8b20f906e0fbe3b8988970099cb7aa4873ebe4c53358f57671ee8e0fb37e0":
                 return "F2z 110 Max DIS 2401 解速";
+            case CZ90_DIS_STOCK_SHA256:
+                return "Cz90 DIS v1323 原厂";
+            case CZ90_DIS_SPEED_SHA256:
+                return "Cz90 DIS v1323 显示解锁（第三方）";
             default:
                 return null;
         }
@@ -1740,12 +1829,18 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             status("已有固件操作正在执行。");
             return;
         }
-        String message = "目标：DIS 仪表控制器\n\n"
+        boolean candidate = isMzMax2025Profile();
+        String message = candidate
+                ? "目标：MZMAX2025 DIS v3.1.5\n\n"
+                + "拾贰提供的候选固件，未经实车验证。静态逆向显示它绕过一条 25099 阈值分支，"
+                + "但保留另一条配置限幅路径，不能视为完整速度解锁固件。\n\n"
+                + "写入期间保持车辆上电，不要锁车或断开蓝牙。"
+                : "目标：DIS 仪表控制器\n\n"
                 + "此固件只解除仪表速度显示上限，"
                 + "不包含时间电压、灯条或其他显示修改。\n\n"
                 + "写入期间保持车辆上电，不要锁车或断开蓝牙。";
         new AppDialog.Builder(this)
-                .setTitle("确认写入速度解锁固件")
+                .setTitle(candidate ? "确认写入候选显示分支固件" : "确认写入速度解锁固件")
                 .setMessage(message)
                 .setPositiveButton(
                         "继续",
@@ -1754,7 +1849,9 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                                 () -> loadAndStartDisOta(
                                         speedAssetForSelection(),
                                         speedSha256ForSelection(),
-                                        selectedFirmware + " 速度解锁固件",
+                                        candidate
+                                                ? selectedFirmware + " 显示分支候选固件"
+                                                : selectedFirmware + " 速度解锁固件",
                                         disEncryptedSizeForSelection()
                                 )
                         )
@@ -2300,20 +2397,24 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             return;
         }
         String message = "目标：TFT 显示屏\n\n"
-                + "支持 Wi-Fi 的彩屏仪表推荐使用 Wi-Fi 高速写入；无 Wi-Fi 车型请选蓝牙兼容写入。\n"
+                + (isMzMax2025Profile()
+                ? "MZMAX2025 v607 载荷与应用现有 v607 TFT 资产逐字节相同；外层云端封装已剥除。"
+                + "该载荷静态匹配，未做 MZMAX2025 实车验证。\n\n"
+                : "")
+                + "仪表支持 Wi-Fi 时可选 Wi-Fi 写入；不支持或 Wi-Fi 连接失败时可选蓝牙写入。\n"
                 + "写入期间保持车辆上电，不要锁车。";
         new AppDialog.Builder(this)
                 .setTitle("确认恢复固件")
                 .setMessage(message)
                 .setPositiveButton(
-                        "Wi-Fi 高速写入（推荐）",
+                        "WIFI",
                         (dialog, which) -> showFinalFirmwareConfirmation(
                                 "TFT 显示屏（Wi-Fi 高速）",
                                 () -> executeTftOta(true)
                         )
                 )
                 .setNeutralButton(
-                        "蓝牙兼容写入",
+                        "蓝牙",
                         (dialog, which) -> showFinalFirmwareConfirmation(
                                 "TFT 显示屏（蓝牙）",
                                 () -> executeTftOta(false)
@@ -2339,12 +2440,12 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         String message = "目标：MZ3 30 TFT 显示屏（v607 / v2.5.15）\n\n"
                 + "在车机「设置」菜单第 3 项新增「彩蛋功能」开关，与 DIS[0xFE] 双向实时同步；\n"
                 + "请先刷入配套的 MZ3 30 可控速度显示 DIS 固件，否则开关不会生效。\n"
-                + "本包为 3 分区安全更新（不修改 Recovery），推荐使用 Wi-Fi 高速写入。";
+                + "本包为 3 分区安全更新（不修改 Recovery），可选择 Wi-Fi 或蓝牙写入。";
         new AppDialog.Builder(this)
                 .setTitle("确认写入 MZ3 30 彩蛋功能 TFT 固件")
                 .setMessage(message)
                 .setPositiveButton(
-                        "Wi-Fi 高速写入（推荐）",
+                        "WIFI",
                         (dialog, which) -> showFinalFirmwareConfirmation(
                                 "MZ3 30 TFT 彩蛋功能固件（Wi-Fi 高速）",
                                 () -> executeTftOta(
@@ -2357,7 +2458,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                         )
                 )
                 .setNeutralButton(
-                        "蓝牙兼容写入",
+                        "蓝牙",
                         (dialog, which) -> showFinalFirmwareConfirmation(
                                 "MZ3 30 TFT 彩蛋功能固件（蓝牙）",
                                 () -> executeTftOta(
@@ -2379,6 +2480,8 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
                 tftSha256ForSelection(),
                 isF2z110Profile()
                         ? "F2z 110 TFT v342 临时固件"
+                        : isMzMax2025Profile()
+                        ? "MZMAX2025 TFT v607 共用载荷"
                         : isMz3Profile()
                         ? "MZ3 30 TFT v607 原厂固件"
                         : "TFT 原厂固件",
@@ -2424,6 +2527,21 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     }
 
     private void startTftWifiOta(byte[] firmware, String kind) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES)
+                != PackageManager.PERMISSION_GRANTED) {
+            pendingWifiOtaFirmware = firmware;
+            pendingWifiOtaKind = kind;
+            otaInProgress = false;
+            wifiOtaInProgress = false;
+            updateConnectionUi(client.isAuthenticated());
+            status("Wi-Fi 写入需要“附近 Wi-Fi 设备”权限，等待授权…");
+            requestPermissions(
+                    new String[]{Manifest.permission.NEARBY_WIFI_DEVICES},
+                    REQUEST_WIFI_PERMISSION
+            );
+            return;
+        }
         wifiOtaInProgress = true;
         showOtaProgress(kind + ".bin", firmware.length);
         status("TFT Wi-Fi OTA：正在通过蓝牙读取车机热点信息（0xE3/0xEB/0xEF）…");
@@ -2985,6 +3103,44 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_WIFI_PERMISSION) {
+            byte[] firmware = pendingWifiOtaFirmware;
+            String kind = pendingWifiOtaKind;
+            pendingWifiOtaFirmware = null;
+            pendingWifiOtaKind = null;
+            if (firmware == null || kind == null) {
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    && checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES)
+                    == PackageManager.PERMISSION_GRANTED
+                    && client.isAuthenticated()) {
+                otaInProgress = true;
+                updateConnectionUi(true);
+                startTftWifiOta(firmware, kind);
+            } else {
+                status("未授予附近 Wi-Fi 设备权限，Wi-Fi 写入未启动。");
+                if (client.isAuthenticated() && !isFinishing() && !isDestroyed()) {
+                    new AppDialog.Builder(this)
+                            .setTitle("Wi-Fi 权限未授权")
+                            .setMessage("可以改用蓝牙兼容模式写入 TFT 固件。")
+                            .setPositiveButton(
+                                    "改用蓝牙写入",
+                                    (dialog, which) -> showFinalFirmwareConfirmation(
+                                            "TFT 显示屏（蓝牙）",
+                                            () -> {
+                                                otaInProgress = true;
+                                                updateConnectionUi(true);
+                                                startTftOta(firmware, kind);
+                                            }
+                                    )
+                            )
+                            .setNegativeButton("取消", null)
+                            .show();
+                }
+            }
+            return;
+        }
         if (requestCode == REQUEST_PERMISSIONS) {
             boolean unfiltered = pendingUnfilteredScan;
             pendingUnfilteredScan = false;

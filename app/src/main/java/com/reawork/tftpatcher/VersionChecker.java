@@ -1,6 +1,7 @@
 package com.reawork.tftpatcher;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.os.Build;
 import android.os.Handler;
@@ -23,6 +24,10 @@ final class VersionChecker {
     private static final int CONNECT_TIMEOUT_MS = 2500;
     private static final int READ_TIMEOUT_MS = 2500;
     private static final int MAX_JSON_BYTES = 64 * 1024;
+    private static final String CACHE_PREFS = "startup_remote_config";
+    private static final String CACHE_JSON = "json";
+    private static final String CACHE_TIME = "saved_at";
+    private static final long CACHE_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L;
 
     interface Callback {
         void onResult(UpdateInfo info);
@@ -35,6 +40,7 @@ final class VersionChecker {
         final String remoteVersionName;
         final String releaseNotes;
         final String downloadUrl;
+        final StartupNotice startupNotice;
 
         UpdateInfo(
                 boolean updateAvailable,
@@ -42,7 +48,8 @@ final class VersionChecker {
                 int remoteVersionCode,
                 String remoteVersionName,
                 String releaseNotes,
-                String downloadUrl
+                String downloadUrl,
+                StartupNotice startupNotice
         ) {
             this.updateAvailable = updateAvailable;
             this.force = force;
@@ -50,6 +57,7 @@ final class VersionChecker {
             this.remoteVersionName = remoteVersionName;
             this.releaseNotes = releaseNotes;
             this.downloadUrl = downloadUrl;
+            this.startupNotice = startupNotice;
         }
     }
 
@@ -66,6 +74,7 @@ final class VersionChecker {
             } catch (Throwable ignored) {
                 // Version checks must never block or break the main application.
             }
+            if (result == null) result = cachedInfo(appContext);
             UpdateInfo finalResult = result;
             mainHandler.post(() -> callback.onResult(finalResult));
         }, "gitee-version-check").start();
@@ -88,36 +97,47 @@ final class VersionChecker {
             }
             try (InputStream input = connection.getInputStream()) {
                 byte[] body = readLimited(input, MAX_JSON_BYTES);
-                JSONObject json = new JSONObject(new String(body, StandardCharsets.UTF_8));
-                int remoteCode = json.optInt("versionCode", 0);
-                if (remoteCode <= 0) {
-                    return null;
-                }
-
-                int minimumCode = json.optInt("minSupportedVersionCode", 0);
-                boolean newer = remoteCode > currentVersionCode;
-                boolean force = minimumCode > currentVersionCode;
-                if (!newer && !force) {
-                    return null;
-                }
-
-                String remoteName = json.optString("versionName", String.valueOf(remoteCode));
-                String notes = json.optString("releaseNotes", "发现新版本。");
-                String downloadUrl = normalizeDownloadUrl(json.optString("downloadUrl", ""));
-                if (notes.length() > 2000) {
-                    notes = notes.substring(0, 2000);
-                }
-                return new UpdateInfo(
-                        newer || force,
-                        force,
-                        remoteCode,
-                        remoteName,
-                        notes,
-                        downloadUrl
-                );
+                String document = new String(body, StandardCharsets.UTF_8);
+                UpdateInfo info = parse(document, currentVersionCode);
+                context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE).edit()
+                        .putString(CACHE_JSON, document)
+                        .putLong(CACHE_TIME, System.currentTimeMillis())
+                        .apply();
+                return info;
             }
         } finally {
             connection.disconnect();
+        }
+    }
+
+    static UpdateInfo parse(String document, int currentVersionCode) throws Exception {
+        JSONObject json = new JSONObject(document);
+        int remoteCode = json.optInt("versionCode", 0);
+        int minimumCode = json.optInt("minSupportedVersionCode", 0);
+        boolean newer = remoteCode > currentVersionCode;
+        boolean force = minimumCode > currentVersionCode;
+        String notes = json.optString("releaseNotes", "发现新版本。");
+        if (notes.length() > 2000) notes = notes.substring(0, 2000);
+        // A literal JSON boolean is required; strings such as "false" never enable a notice.
+        StartupNotice notice = new StartupNotice(Boolean.TRUE.equals(json.opt("fd")),
+                json.optString("fdTitle", "洪山区寻犬启事"),
+                json.optString("fdContent", ""),
+                json.optString("fdContact", ""));
+        return new UpdateInfo(newer || force, force, remoteCode,
+                json.optString("versionName", String.valueOf(remoteCode)), notes,
+                normalizeDownloadUrl(json.optString("downloadUrl", "")), notice);
+    }
+
+    static UpdateInfo cachedInfo(Context context) {
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE);
+            long age = System.currentTimeMillis() - prefs.getLong(CACHE_TIME, 0L);
+            if (age < 0L || age > CACHE_MAX_AGE_MS) return null;
+            String document = prefs.getString(CACHE_JSON, "");
+            if (document == null || document.isEmpty()) return null;
+            return parse(document, currentVersionCode(context));
+        } catch (Exception ignored) {
+            return null;
         }
     }
 

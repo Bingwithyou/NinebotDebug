@@ -25,6 +25,7 @@ MMAX2_110P_stock.bin
 MMAX2_110P_speed.bin
 MZMIX25_stock.bin
 MZMIX25_speed.bin
+MZMAX2025_DIS_candidate.bin
 TFT_Z019CYX25E8C8297_v341_blueEncrypt.bin
 F2Z_110MAX_TFT_v342.bin
 F2Z_DIS_v865_stock.bin
@@ -32,6 +33,8 @@ F2Z_DIS_v865_rescue.bin
 F2Z_DIS_v865_25.bin
 F2Z_110MAX_DIS_2401_stock.bin
 F2Z_110MAX_DIS_2401_speed.bin
+CZ90_DIS_v1323_stock.bin
+CZ90_DIS_v1323_speed.bin
 ```
 
 Time-voltage variants:
@@ -83,6 +86,23 @@ The SHA-256 constants used by the application are defined in
 C0023C8FBDDC0AD9CC258203511BECC8228633ADF437F8A322C0B1369BC519BC
   MZMIX25_speed.bin
 
+1193810DC6E84FAB9EBCDBFF7BB91C771389C7F80CCAD8A0D03E89953274480B
+  MZMAX2025_DIS_candidate.bin (412736 bytes)
+
+`MZMAX2025` reuses `MZMIX25_stock.bin` as its DIS original because the
+user-provided `DIS_v789-3.1.5_Z01NDML25HHA3487_10c06f9f.bin` is byte-for-byte
+identical. Its TFT v607 payload reuses `MZ3_30_TFT_v607_stock.bin`: the
+user-provided download has a 0x400-byte outer wrapper, and the remaining
+4,019,008 bytes match the built-in asset exactly. The app sends the OTA payload
+directly, so it must not use the wrapped download as-is.
+
+`MZMAX2025_DIS_candidate.bin` is a third-party candidate, not a complete speed
+unlock image. Static review found one bypassed threshold branch, while another
+configuration limit remains. The app labels it as an untested candidate.
+`MMax110MK2.bin` decrypts to a `RAW D2X2FCT` image and passes its internal
+checksums. It is not bundled because this container alone does not establish
+the correct OTA board target or confirm device acceptance.
+
 65973F1858607D63F0A0F2E98580FCB1F835E1AFC5280C5BCFCAE788775ACFC1
   F2Z_110MAX_TFT_v342.bin
 
@@ -100,6 +120,12 @@ D75F06BAB03A5D5C774066B00F5DFB3878C66DEE5DFE8E1D795459DBAD4740F2
 
 30F8B20F906E0FBE3B8988970099CB7AA4873EBE4C53358F57671EE8E0FB37E0
   F2Z_110MAX_DIS_2401_speed.bin
+
+9D214C1871FC2F4217E8E72EB7333D0EC6D1DFB6F70E89661E22C0FE2106C88D
+  CZ90_DIS_v1323_stock.bin
+
+657E0498C52C3B9372EB41B84AFC8543B04EC82545C63AAAA23D6DF0C9BAE927
+  CZ90_DIS_v1323_speed.bin
 ```
 
 `F2Z_DIS_v865_stock.bin` keeps the original `RAW F2ZVCU` container and is used
@@ -135,3 +161,21 @@ FZ330_DIS_61358_speed_v4.bin (404728 bytes)
 ```
 
 FZ330 has no built-in TFT, voltage-display or MZMIX2024 lighting image.
+
+The `Cz90` profile is selected automatically for vehicle code `0MDA`.
+Its two DIS assets are unchanged copies of the files supplied by LINGSHINs
+(https://github.com/LINGSHINs/cz90ninebotdebug):
+
+```text
+CZ90_DIS_v1323_stock.bin (438024 bytes)
+  Source: cz90_dis_v1323_official.bin
+  SHA-256: 9d214c1871fc2f4217e8e72eb7333d0ec6d1dfb6f70e89661e22c0fe2106c88d
+
+CZ90_DIS_v1323_speed.bin (438024 bytes)
+  Source: cz90_dis_v1323_dispunlock.bin
+  SHA-256: 657e0498c52c3b9372eb41b84afc8543b04ec82545c63aaaa23d6df0c9bae927
+```
+
+The speed image is a third-party display-unlock upload and is labeled
+“第三方用户上传固件” in the app. Cz90 has no built-in TFT, voltage-display or
+MZMIX2024 lighting image.
