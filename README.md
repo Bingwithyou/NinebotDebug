@@ -65,8 +65,8 @@ app/src/main/java/com/reawork/tftpatcher/VehicleModelCatalog.java
 ## 当前版本
 
 ```text
-versionCode 77
-versionName 2.8.5
+versionCode 78
+versionName 2.8.6
 ```
 
 2.8.5 整合灯效 v12 与 25 km/h 显示切换，新增 MZMIX2024 TFT v341 电压、电流和功率面板 v17。
