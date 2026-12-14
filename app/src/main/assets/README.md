@@ -9,7 +9,7 @@ confirming that the model, board target and hash are correct.
 ```text
 DIS_WMDLB25FKA0960_v601_blueEncrypt.bin
 DIS_WMDLB25FKA0960_v601_speed.bin
-DIS_v601_v4_Lighting_BLE_v12_DisplayFix_blueEncrypt.bin
+DIS_v601_v4_Lighting_BLE_v13_SingleColorFix_blueEncrypt.bin
 MZ3_30_original.bin
 MZ3_30_speed.bin
 MZ3_30_speed_toggle.bin
@@ -134,10 +134,12 @@ still read the exact filenames above from this directory.
 
 The removed boot-animation packages are intentionally not included.
 
-The MZMIX2024 lighting button uses `DIS_v601_v4_Lighting_BLE_v12_DisplayFix_blueEncrypt.bin`
-(392968 bytes; SHA-256 `7478532c51c43a8bd57964f1f51de03bf58fbbbdc72ef06936a63b15ad061f46`).
+The MZMIX2024 lighting button uses `DIS_v601_v4_Lighting_BLE_v13_SingleColorFix_blueEncrypt.bin`
+(392968 bytes; SHA-256 `58ff2b11bd4efca6be15529f1f828cbf10e952f47a1343f65156444c5ab32dbb`).
 It keeps rainbow mode, alternates running-light colors globally, and supports a
 1–10 Hz strobe rate for P, running-light, and power-trigger effects.
+Power-trigger single-color modes use the selected primary color for every
+running-light marker.
 
 F7 v2 enables the display fix: ON removes the 25 km/h cap and OFF applies it
 before unit conversion. It starts off, uses RAM only, and resets to off on every

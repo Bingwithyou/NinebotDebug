@@ -514,7 +514,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
         operationModelView = AppUi.text(this, "当前方案 · " + selectedFirmware, 12, AppUi.MUTED);
         operationModelView.setPadding(dp(2), dp(10), 0, dp(12));
         root.addView(operationModelView);
-        pBreathFirmwareButton = createOperationButton("灯效固件 v12\nP 档与行车灯 · 可调爆闪");
+        pBreathFirmwareButton = createOperationButton("灯效固件 v13\nP 档与行车灯 · 可调爆闪");
         pBreathFirmwareButton.setEnabled(false);
         pBreathFirmwareButton.setOnClickListener(v -> confirmPBreathFirmwareOta());
         LinearLayout featured = AppUi.card(this);
@@ -2296,7 +2296,7 @@ public final class VehicleHandshakeActivity extends Activity implements VehicleB
             return;
         }
         new AppDialog.Builder(this)
-                .setTitle("写入灯效固件 v12")
+                .setTitle("写入灯效固件 v13")
                 .setMessage(
                         "MZMIX2024 / ACM32F403 / DIS v601\n\n"
                                 + "P 档、行车灯与功率触发灯效，支持 1–10 Hz 爆闪。\n"

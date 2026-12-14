@@ -66,11 +66,11 @@ app/src/main/java/com/reawork/tftpatcher/VehicleModelCatalog.java
 ## 当前版本
 
 ```text
-versionCode 79
-versionName 2.8.7
+versionCode 80
+versionName 2.8.8
 ```
 
-2.8.7 新增 MMax110MK2（2VDA）DIS 原厂恢复入口。随附固件由用户提供，尚未实车验证。
+2.8.8 将 MZMIX2024 灯效固件更新为 v13，单色功率触发模式下，行车灯标记使用所选主色。
 
 ### 开屏寻犬通知
 

@@ -33,7 +33,7 @@ app/src/main/assets/*.bin
 !app/src/main/assets/MZMAX2025_DIS_candidate.bin
 !app/src/main/assets/TFT_Z019CYX25E8C8297_v341_blueEncrypt.bin
 !app/src/main/assets/DIS_v601_v4_Lighting_BLE_v7_blueEncrypt.bin
-!app/src/main/assets/DIS_v601_v4_Lighting_BLE_v12_DisplayFix_blueEncrypt.bin
+!app/src/main/assets/DIS_v601_v4_Lighting_BLE_v13_SingleColorFix_blueEncrypt.bin
 !app/src/main/assets/DIS_v601_v4_Lighting_BLE_v8_Alternating_blueEncrypt.bin
 !app/src/main/assets/DIS_v601_v4_Lighting_BLE_v9_Rainbow_blueEncrypt.bin
 !app/src/main/assets/DIS_v601_v4_Lighting_BLE_v10_Rainbow_Strobe_blueEncrypt.bin
